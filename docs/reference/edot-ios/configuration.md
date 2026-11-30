@@ -89,11 +89,15 @@ product:
 | `Interceptor<[String: String]>` | Not set |
 
 Adds, changes, or removes the headers EDOT iOS sends when it exports traces,
-metrics, and logs. The interceptor receives the headers EDOT iOS is about to
-send, including the `Authorization` header from `withApiKey(_:)` or
-`withSecretToken(_:)`, and returns the final set of headers:
+metrics, and logs. Use it to apply credentials that change while the app runs,
+such as a rotated token, without restarting the agent. The interceptor receives
+the headers EDOT iOS is about to send, including the `Authorization` header from
+`withApiKey(_:)` or `withSecretToken(_:)`, and returns the final set of headers:
 
 ```swift
+import ElasticApm
+import Foundation
+
 let configuration = AgentConfigBuilder()
   .withExportUrl(URL(string: "https://your-otlp-endpoint")!)
   .withApiKey("your-api-key")

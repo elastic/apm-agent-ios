@@ -211,4 +211,7 @@ If your app uses code that is not covered by automatic instrumentation, use one 
 
 ## SDK compatibility [supported-technologies]
 
-EDOT iOS uses OpenTelemetry-Swift `2.5.2` or later and OpenTelemetry-Swift Core `2.5.1` or later.
+EDOT iOS requires the following minimum versions:
+
+- {applies_to}`edot_ios: ga 2.4.0` OpenTelemetry-Swift `2.5.2` and OpenTelemetry-Swift Core `2.5.1`
+- {applies_to}`edot_ios: ga 2.1-2.3` OpenTelemetry-Swift `2.4.1` and OpenTelemetry-Swift Core `2.3.0`
