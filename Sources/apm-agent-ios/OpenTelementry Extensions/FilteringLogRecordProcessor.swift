@@ -15,7 +15,8 @@
 import Foundation
 import OpenTelemetrySdk
 
-// Attribute enrichment and recording checks belong to the main pipeline's caller.
+// Drops log records rejected by any configured log filter and forwards the rest to the wrapped processor.
+// Used by both the main log pipeline and crash reporting.
 struct FilteringLogRecordProcessor: LogRecordProcessor {
   let processor: LogRecordProcessor
   let filters: [SignalFilter<ReadableLogRecord>]

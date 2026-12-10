@@ -308,6 +308,7 @@ let configuration = AgentConfigBuilder()
 The sampling decision is reused for the session so related spans are kept together. A session expires after 30 minutes of inactivity.
 
 ### Flush log records [flush-log-records]
+
 ```{applies_to}
 product:
   edot_ios: ga 2.4.0
@@ -319,7 +320,7 @@ Call `ElasticApmAgent.flushLogRecords()` to hand pending log records to the expo
 ElasticApmAgent.flushLogRecords()
 ```
 
-The call waits for the flush with a two-second timeout. An export already in progress can keep it blocked beyond that timeout, so call it where blocking is acceptable. Before the agent starts, the call returns immediately. A flush requests handoff to the exporter; it does not guarantee delivery to the endpoint or completion of an asynchronous disk write.
+The call waits for the flush with a two-second timeout. An export already in progress can keep it blocked beyond that timeout, so call it where blocking is acceptable. Before the agent starts, the call returns immediately. After the handoff, the exporter sends the records to the endpoint.
 
 ### Filter signals [filter-signals]
 
