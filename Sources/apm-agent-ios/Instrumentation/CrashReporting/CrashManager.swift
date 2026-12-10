@@ -35,7 +35,8 @@ struct CrashManager {
   init(
     resource: Resource,
     logExporter: LogRecordExporter,
-    useLegacyAttributeNames: Bool = false
+    useLegacyAttributeNames: Bool = false,
+    logFilters: [SignalFilter<ReadableLogRecord>] = []
   ) {
     eventName = Self.eventName(useLegacyAttributeNames: useLegacyAttributeNames)
     // if something went wrong with the lastResource in the user defaults, fallback of the current resource data.
@@ -55,9 +56,9 @@ struct CrashManager {
       loggerProvider = LoggerProviderBuilder()
         .with(resource: lastResource)
         .with(processors: [
-          BatchLogRecordProcessor(
-            logRecordExporter: logExporter
-          )
+          FilteringLogRecordProcessor(
+            processor: BatchLogRecordProcessor(logRecordExporter: logExporter),
+            filters: logFilters)
         ])
         .build()
 
@@ -66,12 +67,10 @@ struct CrashManager {
       let data = try encoder.encode(resource)
       UserDefaults.standard.set(data, forKey: Self.lastResourceDefaultsKey)
     } catch {
-      os_log("initialization: unable to save current Resource from user defaults.", log: logger,  type: .error)
+      os_log("initialization: unable to save current Resource from user defaults.", log: logger, type: .error)
 
     }
   }
-
-
   public func initializeCrashReporter(configuration: CrashManagerConfiguration) {
     // It is strongly recommended that local symbolication only be enabled for non-release builds.
     // Use [] for release versions.
@@ -141,7 +140,7 @@ struct CrashManager {
                 .emit()
 
         } else {
-          os_log("CrashReporter: can't convert report to text",log: self.logger, type: .error)
+          os_log("CrashReporter: can't convert report to text", log: self.logger, type: .error)
         }
       } catch let error {
         os_log("CrashReporter failed to load and parse with error: %@",
@@ -167,7 +166,7 @@ struct CrashManager {
       return .mach
     #endif
   }
-  
+
   private func isDebuggerAttached() -> Bool {
     var info = kinfo_proc()
     let infoSize = UnsafeMutablePointer<Int>.allocate(capacity: 1)
@@ -182,7 +181,7 @@ struct CrashManager {
     if sysctl(name, 4, &info, infoSize, nil, 0) == -1 {
       os_log("sysctl() failed: %@",
              log: logger,
-             type:.error,
+             type: .error,
              String(describing: strerror(errno)))
       return false
     }

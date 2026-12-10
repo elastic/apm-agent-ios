@@ -60,7 +60,28 @@ public class ElasticApmAgent {
     instance
   }
 
-  private static var instance: ElasticApmAgent?
+  /// Flushes pending log records to the exporter. May block beyond two seconds during an active export.
+  public static func flushLogRecords() {
+    shared()?.openTelemetry.flushLogRecords()
+  }
+
+  private static let instanceLock = NSLock()
+  private static var storedInstance: ElasticApmAgent?
+  private static var instance: ElasticApmAgent? {
+    get {
+      instanceLock.lock()
+      defer { instanceLock.unlock() }
+      return storedInstance
+    }
+    set {
+      instanceLock.lock()
+      let previous = storedInstance
+      storedInstance = newValue
+      instanceLock.unlock()
+      // Releasing an agent can shut down its event loop; keep that outside the lock.
+      withExtendedLifetime(previous) {}
+    }
+  }
 
   let group: EventLoopGroup
 
@@ -121,7 +142,8 @@ public class ElasticApmAgent {
       crashManager = CrashManager(
         resource: resource,
         logExporter: crashLogExporter,
-        useLegacyAttributeNames: configuration.useLegacyAttributeNames)
+        useLegacyAttributeNames: configuration.useLegacyAttributeNames,
+        logFilters: configuration.logFilters)
     } else {
       crashManager = nil
     }

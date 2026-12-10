@@ -231,6 +231,8 @@ func logRefreshFailure() {
 }
 ```
 
+To flush pending log records before the next batch, use [`ElasticApmAgent.flushLogRecords()`](configuration.md#flush-log-records).
+
 ## When to use manual instrumentation [manual-instrumentation-scope]
 
 Use manual instrumentation for custom or proprietary code, closed-source components without instrumentation support, and application-specific business logic.

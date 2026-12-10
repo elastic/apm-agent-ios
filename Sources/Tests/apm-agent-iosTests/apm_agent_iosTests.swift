@@ -2,6 +2,12 @@
 import XCTest
 
 final class apm_agent_iosTests: XCTestCase {
+  func testFlushBeforeStartDoesNotInitializeTheAgent() {
+    XCTAssertNil(ElasticApmAgent.shared())
+    ElasticApmAgent.flushLogRecords()
+    XCTAssertNil(ElasticApmAgent.shared())
+  }
+
   func testEnabledInvalidConfigurationDoesNotInitializeTheAgent() {
     let configuration = AgentConfigBuilder()
       .withExportUrl(URL(string: "ftp://collector.example.com")!)

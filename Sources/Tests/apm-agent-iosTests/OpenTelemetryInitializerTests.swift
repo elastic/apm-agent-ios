@@ -13,6 +13,10 @@
 //   limitations under the License.
 
 import Foundation
+import ElasticApmTestSupport
+import NIO
+import OpenTelemetryApi
+import OpenTelemetrySdk
 import XCTest
 
 @testable import ElasticApm
@@ -29,6 +33,52 @@ final class OpenTelemetryInitializerTests: XCTestCase {
 
   override func tearDownWithError() throws {
     try FileManager.default.removeItem(at: temporaryDirectory)
+  }
+
+  func testFlushHandsPendingLogsToExporterForBothTransports() throws {
+    let previousRecording = CentralConfig().config
+    CentralConfig().config = nil
+    defer { CentralConfig().config = previousRecording }
+
+    for connectionType in [AgentConnectionType.http, .grpc] {
+      let exporter = WaitingLogRecordExporter(numberToWaitFor: 1)
+      let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+      defer { XCTAssertNoThrow(try group.syncShutdownGracefully()) }
+      let initializer = OpenTelemetryInitializer(
+        group: group,
+        sessionSampler: SessionSampler { 1.0 },
+        exporters: .init(
+          metric: WaitingMetricExporter(numberToWaitFor: 1),
+          trace: WaitingSpanExporter(numberToWaitFor: 1),
+          log: exporter))
+      let configuration = AgentConfigBuilder()
+        .withExportUrl(URL(string: "http://127.0.0.1:4318")!)
+        .useConnectionType(connectionType)
+        .build()
+      let manager = AgentConfigManager(
+        resource: Resource(), config: configuration,
+        instrumentationConfig: InstrumentationConfiguration())
+      if connectionType == .http {
+        _ = initializer.initializeWithHttp(manager)
+      } else {
+        _ = initializer.initialize(manager)
+      }
+      defer {
+        _ = initializer.logRecordProcessor?.shutdown()
+        (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.shutdown()
+        _ = (OpenTelemetry.instance.meterProvider as? MeterProviderSdk)?.shutdown()
+      }
+
+      let started = Date()
+      OpenTelemetry.instance.loggerProvider
+        .loggerBuilder(instrumentationScopeName: "LogFlushTests")
+        .build().logRecordBuilder().setEventName("flush-test").emit()
+      initializer.flushLogRecords()
+
+      let record = try XCTUnwrap(exporter.waitForExport(timeout: 1)?.first)
+      XCTAssertEqual(record.eventName, "flush-test")
+      XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
   }
 
   func testCreatesSeparateDirectoryForEachSignal() throws {

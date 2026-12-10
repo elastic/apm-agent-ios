@@ -307,6 +307,20 @@ let configuration = AgentConfigBuilder()
 
 The sampling decision is reused for the session so related spans are kept together. A session expires after 30 minutes of inactivity.
 
+### Flush log records [flush-log-records]
+```{applies_to}
+product:
+  edot_ios: ga 2.4.0
+```
+
+Call `ElasticApmAgent.flushLogRecords()` to hand pending log records to the exporter before the next scheduled batch:
+
+```swift
+ElasticApmAgent.flushLogRecords()
+```
+
+The call waits for the flush with a two-second timeout. An export already in progress can keep it blocked beyond that timeout, so call it where blocking is acceptable. Before the agent starts, the call returns immediately. A flush requests handoff to the exporter; it does not guarantee delivery to the endpoint or completion of an asynchronous disk write.
+
 ### Filter signals [filter-signals]
 
 Filters run before spans or log records are exported. Return `true` to keep a signal or `false` to drop it.
@@ -340,6 +354,8 @@ let configuration = AgentConfigBuilder()
 ```
 
 You can add multiple filters. A log record is dropped when any filter returns `false`.
+
+{applies_to}`edot_ios: ga 2.4.0` Log filters also apply to crash records sent after the app restarts. A rejected crash record is discarded and its stored report is purged.
 
 ### Intercept attributes [intercept-attributes]
 
