@@ -47,7 +47,7 @@ class OpenTelemetryInitializer {
   private(set) var logRecordProcessor: ElasticLogRecordProcessor?
 
   func flushLogRecords() {
-    _ = logRecordProcessor?.forceFlush(explicitTimeout: 2)
+    _ = logRecordProcessor?.forceFlush()
   }
 
   static func createPersistenceFolder(

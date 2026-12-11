@@ -320,7 +320,7 @@ Call `ElasticApmAgent.flushLogRecords()` to hand pending log records to the expo
 ElasticApmAgent.flushLogRecords()
 ```
 
-The call waits for the flush with a two-second timeout. An export already in progress can keep it blocked beyond that timeout, so call it where blocking is acceptable. Before the agent starts, the call returns immediately. After the handoff, the exporter sends the records to the endpoint.
+The call hands pending records to the exporter and waits for an export already in progress, so call it where blocking is acceptable. Before the agent starts, the call returns immediately. After the handoff, the exporter sends the records to the endpoint.
 
 ### Filter signals [filter-signals]
 

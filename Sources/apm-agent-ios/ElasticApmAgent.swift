@@ -60,8 +60,8 @@ public class ElasticApmAgent {
     instance
   }
 
-  /// Hands pending log records to the exporter and waits up to two seconds.
-  /// An export already in progress can extend that wait.
+  /// Hands pending log records to the exporter and waits for an export already in progress.
+  /// Call where blocking is acceptable.
   public static func flushLogRecords() {
     shared()?.openTelemetry.flushLogRecords()
   }
