@@ -80,22 +80,16 @@ struct CrashManager {
       return
     }
 
-    // Enable the Crash Reporter.
-    do {
-      if !isDebuggerAttached() {
-        try crashReporter.enableAndReturnError()
-      }
-    } catch let error {
-      os_log("Warning: Could not enable crash reporter: %@",
-             log: logger,
-             type: .error,
-             error.localizedDescription)
-    }
+    // Purge the previous report before emitting it, and enable the reporter only afterwards, so a crash
+    // while emitting it (such as a trapping log filter) writes no new report and can't repeat at every launch.
+    let pendingReport = crashReporter.hasPendingCrashReport()
+      ? Result { try crashReporter.loadPendingCrashReportDataAndReturnError() }
+      : nil
+    crashReporter.purgePendingCrashReport()
 
-    // Try loading the crash report.
-    if crashReporter.hasPendingCrashReport() {
+    if let pendingReport {
       do {
-        let data = try crashReporter.loadPendingCrashReportDataAndReturnError()
+        let data = try pendingReport.get()
         let logger = loggerProvider.loggerBuilder(instrumentationScopeName: Self.instrumentationName)
           .setInstrumentationVersion(Self.crashManagerVersion)
           .build()
@@ -151,8 +145,17 @@ struct CrashManager {
 
     }
 
-    // Purge the report.
-    crashReporter.purgePendingCrashReport()
+    // Enable the Crash Reporter.
+    do {
+      if !isDebuggerAttached() {
+        try crashReporter.enableAndReturnError()
+      }
+    } catch let error {
+      os_log("Warning: Could not enable crash reporter: %@",
+             log: logger,
+             type: .error,
+             error.localizedDescription)
+    }
   }
 
   static func eventName(useLegacyAttributeNames: Bool) -> String {
