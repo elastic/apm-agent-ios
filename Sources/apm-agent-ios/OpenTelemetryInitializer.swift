@@ -44,6 +44,11 @@ class OpenTelemetryInitializer {
   let exporters: Exporters?
   let persistenceBaseDirectory: URL?
   let clockSynchronizer: NTPClockSynchronizer
+  private(set) var logRecordProcessor: ElasticLogRecordProcessor?
+
+  func flushLogRecords() {
+    _ = logRecordProcessor?.forceFlush()
+  }
 
   static func createPersistenceFolder(
     for signal: PersistenceSignal,
@@ -394,15 +399,15 @@ class OpenTelemetryInitializer {
         .with(clock: clock)
         .build())
 
+    let logRecordProcessor = ElasticLogRecordProcessor(
+      logRecordExporter: exporters.log,
+      configuration: configuration.agent)
+    self.logRecordProcessor = logRecordProcessor
     OpenTelemetry.registerLoggerProvider(
       loggerProvider: LoggerProviderBuilder()
         .with(clock: clock)
         .with(resource: resources)
-        .with(processors: [
-          ElasticLogRecordProcessor(
-            logRecordExporter: exporters.log,
-            configuration: configuration.agent)
-        ])
+        .with(processors: [logRecordProcessor])
         .build())
     return exporters.log
   }
