@@ -57,7 +57,7 @@ let package = Package(
   dependencies: [
     .package(
       url: "https://github.com/elastic/apm-agent-ios.git",
-      from: "2.3.0"
+      from: "2.4.0"
     ),
   ],
   targets: [
