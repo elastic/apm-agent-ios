@@ -31,6 +31,20 @@ To check for security updates, go to [Security announcements for the Elastic sta
 % ### Fixes [elastic-apm-ios-agent-versionext-fixes]
 
 % next_release_notes
+## 2.4.0 [elastic-apm-240-release-notes]
+**Release date:** December 14, 2026
+
+* Raise the minimum dependencies to OpenTelemetry-Swift 2.5.2 and OpenTelemetry-Swift Core 2.5.1: [#427](https://github.com/elastic/apm-agent-ios/pull/427)
+
+### Features and enhancements [elastic-apm-ios-agent-240-features-enhancements]
+
+* Add `withExportHeadersInterceptor(_:)` to update OTLP export headers for traces, metrics, and logs without restarting the agent: [#427](https://github.com/elastic/apm-agent-ios/pull/427)
+* Add `ElasticApmAgent.flushLogRecords()` to hand pending log records to the exporter: [#432](https://github.com/elastic/apm-agent-ios/pull/432)
+
+### Fixes [elastic-apm-ios-agent-240-fixes]
+
+* Apply configured log filters to crash records reported on the next app launch: [#432](https://github.com/elastic/apm-agent-ios/pull/432)
+
 ## 2.3.0 [elastic-apm-230-release-notes]
 **Release date:** October 23, 2026
 
