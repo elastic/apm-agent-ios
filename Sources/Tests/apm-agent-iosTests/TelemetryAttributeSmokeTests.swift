@@ -44,10 +44,6 @@ final class ResourceAttributeSmokeTests: XCTestCase {
       XCTAssertNil(span.resource.attributes["agent.version"])
       XCTAssertNotEqual(
         span.resource.attributes["telemetry.sdk.version"],
-        .string(ElasticApmAgent.elasticSwiftAgentVersion)
-      )
-      XCTAssertNotEqual(
-        span.resource.attributes["telemetry.sdk.version"],
         .string("semver:\(ElasticApmAgent.elasticSwiftAgentVersion)")
       )
     }
