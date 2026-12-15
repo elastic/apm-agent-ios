@@ -17,8 +17,7 @@ import OpenTelemetryApi
 import OpenTelemetrySdk
 
 public struct ElasticLogRecordProcessor: LogRecordProcessor {
-  var processor: BatchLogRecordProcessor
-  var filters = [SignalFilter<ReadableLogRecord>]()
+  var processor: FilteringLogRecordProcessor
   var attributeInterceptor: AnyInterceptor<[String: AttributeValue]>
   internal init(
     logRecordExporter: LogRecordExporter,
@@ -29,7 +28,6 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
     maxExportBatchSize: Int = 512,
     willExportCallback: ((inout [ReadableLogRecord]) -> Void)? = nil
   ) {
-    self.filters = configuration.logFilters
     self.attributeInterceptor = configuration.logRecordAttributeInterceptor
       .join { attributes in
           var newAttributes = attributes
@@ -46,10 +44,12 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
           return newAttributes
         }
 
-    processor = BatchLogRecordProcessor(
-      logRecordExporter: logRecordExporter, scheduleDelay: scheduleDelay,
-      exportTimeout: exportTimeout, maxQueueSize: maxQueueSize,
-      maxExportBatchSize: maxExportBatchSize, willExportCallback: willExportCallback)
+    processor = FilteringLogRecordProcessor(
+      processor: BatchLogRecordProcessor(
+        logRecordExporter: logRecordExporter, scheduleDelay: scheduleDelay,
+        exportTimeout: exportTimeout, maxQueueSize: maxQueueSize,
+        maxExportBatchSize: maxExportBatchSize, willExportCallback: willExportCallback),
+      filters: configuration.logFilters)
   }
 
   public func onEmit(logRecord: OpenTelemetrySdk.ReadableLogRecord) {
@@ -60,10 +60,6 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
     appendedLogRecord.attributes = attributeInterceptor.intercept(appendedLogRecord.attributes)
 
     let finalLogRecord = appendedLogRecord.finish()
-
-    for filter in filters where !filter.shouldInclude(finalLogRecord) {
-        return
-      }
 
     processor.onEmit(logRecord: finalLogRecord)
 
