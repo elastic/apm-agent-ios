@@ -138,6 +138,9 @@ public class ElasticApmAgent {
         crashLogExporter = openTelemetry.initializeWithHttp(agentConfigManager)
       }
 
+    SessionManager.instance.startEvents(logger: OpenTelemetry.instance.loggerProvider
+      .loggerBuilder(instrumentationScopeName: "co.elastic.session").build())
+
     #if !os(watchOS)
     if instrumentationConfiguration.enableCrashReporting {
       crashManager = CrashManager(

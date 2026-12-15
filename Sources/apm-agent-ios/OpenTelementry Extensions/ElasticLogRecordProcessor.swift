@@ -31,12 +31,6 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
     self.attributeInterceptor = configuration.logRecordAttributeInterceptor
       .join { attributes in
           var newAttributes = attributes
-          newAttributes[SemanticConventions.Session.id.rawValue] = .string(
-            SessionManager.instance.session())
-          return newAttributes
-        }
-      .join { attributes in
-          var newAttributes = attributes
           #if os(iOS) && !targetEnvironment(macCatalyst)
         newAttributes[SemanticConventions.Network.connectionType.rawValue] = AttributeValue
             .string(NetworkStatusManager().status())
@@ -57,7 +51,22 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
       return
     }
     var appendedLogRecord = MutableLogRecord(from: logRecord)
-    appendedLogRecord.attributes = attributeInterceptor.intercept(appendedLogRecord.attributes)
+    let session: SessionManager.Session
+    if logRecord.eventName == "session.start",
+       case let .string(id)? = logRecord.attributes[SemanticConventions.Session.id.rawValue] {
+      // A queued start belongs to its original session, even after another rotation.
+      let previousId: String?
+      if case let .string(previous)? = logRecord.attributes[SemanticConventions.Session.previousId.rawValue] {
+        previousId = previous
+      } else {
+        previousId = nil
+      }
+      session = SessionManager.Session(id: id, previousId: previousId)
+    } else {
+      session = SessionManager.instance.snapshot()
+    }
+    appendedLogRecord.attributes = session.appending(
+      to: attributeInterceptor.intercept(appendedLogRecord.attributes))
 
     let finalLogRecord = appendedLogRecord.finish()
 
