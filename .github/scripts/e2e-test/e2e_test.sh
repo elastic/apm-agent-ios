@@ -16,7 +16,7 @@ OTLP_HOST=127.0.0.1
 OTLP_HTTP_PORT=4318
 APP_SERVICE_NAME=integration-test-app
 APP_BUNDLE_ID=co.elastic.otel.ios.integration
-EXPECTED_SDK_NAME=iOS
+EXPECTED_AGENT_NAME=iOS/swift
 SIMULATOR_NAME_PREFIX="EDOT iOS SDK E2E"
 TEST_RUN_ID="ios-sdk-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$(date +%s)"
 
@@ -315,18 +315,18 @@ assert_identity() {
   local label="$2"
   local service_name
   local service_version
-  local sdk_name
+  local agent_name
 
   service_name=$(document_attribute "$document" "service.name")
   service_version=$(document_attribute "$document" "service.version")
-  sdk_name=$(document_attribute "$document" "telemetry.sdk.name")
+  agent_name=$(document_attribute "$document" "agent.name")
 
   [ "$service_name" = "$APP_SERVICE_NAME" ] ||
     fail "$label service.name: expected '$APP_SERVICE_NAME', got '$service_name'"
   [ "$service_version" = "$APP_VERSION" ] ||
     fail "$label service.version: expected '$APP_VERSION', got '$service_version'"
-  [ "$sdk_name" = "$EXPECTED_SDK_NAME" ] ||
-    fail "$label telemetry.sdk.name: expected '$EXPECTED_SDK_NAME', got '$sdk_name'"
+  [ "$agent_name" = "$EXPECTED_AGENT_NAME" ] ||
+    fail "$label agent.name: expected '$EXPECTED_AGENT_NAME', got '$agent_name'"
 }
 
 assert_not_empty() {

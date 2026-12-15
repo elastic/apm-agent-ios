@@ -41,6 +41,11 @@ final class ResourceAttributeSmokeTests: XCTestCase {
       XCTAssertEqual(metric.resource.attributes, expected)
       XCTAssertNotNil(span.resource.attributes["app.installation.id"])
       XCTAssertNil(span.resource.attributes["service.build"])
+      XCTAssertNil(span.resource.attributes["agent.version"])
+      XCTAssertNotEqual(
+        span.resource.attributes["telemetry.sdk.version"],
+        .string(ElasticApmAgent.elasticSwiftAgentVersion)
+      )
       XCTAssertNotEqual(
         span.resource.attributes["telemetry.sdk.version"],
         .string("semver:\(ElasticApmAgent.elasticSwiftAgentVersion)")
@@ -68,6 +73,10 @@ final class ResourceAttributeSmokeTests: XCTestCase {
         .string(ElasticApmAgent.elasticSwiftAgentVersion)
       )
 
+      XCTAssertNil(span.resource.attributes["agent.version"])
+      XCTAssertNil(log.resource.attributes["agent.version"])
+      XCTAssertNil(metric.resource.attributes["agent.version"])
+
       let application = ApplicationDataSource()
       if application.build != nil, application.version != nil {
         XCTAssertNotNil(span.resource.attributes["service.build"])
@@ -84,7 +93,9 @@ final class ResourceAttributeSmokeTests: XCTestCase {
       "custom.quoted": .string("\"quoted\""),
       "custom.edges": .string("^|value|$"),
       "custom,key": .string("value"),
-      "service.name": .string("intercepted-service")
+      "service.name": .string("intercepted-service"),
+      "telemetry.distro.name": .string("custom-distro"),
+      "agent.name": .string("custom-agent")
     ]
     let interceptor = ClosureInterceptor<Resource> { resource in
       resource.merging(other: Resource(attributes: custom))
@@ -336,12 +347,15 @@ private func expectedResourceAttributes(
     "os.name": .string(operatingSystem.name),
     "os.description": .string(operatingSystem.description),
     "os.version": .string(operatingSystem.version),
-    "telemetry.sdk.name": .string("iOS"),
+    "telemetry.distro.name": .string("elastic"),
+    "telemetry.distro.version": .string(ElasticApmAgent.elasticSwiftAgentVersion),
+    "agent.name": .string("iOS/swift"),
+    "telemetry.sdk.name": .string(useLegacyAttributeNames ? "iOS" : "opentelemetry"),
     "telemetry.sdk.language": .string("swift"),
     "telemetry.sdk.version": .string(
       useLegacyAttributeNames
         ? "semver:\(ElasticApmAgent.elasticSwiftAgentVersion)"
-        : ElasticApmAgent.elasticSwiftAgentVersion
+        : Resource.OTEL_SWIFT_SDK_VERSION
     ),
     "process.runtime.name": .string(operatingSystem.name),
     "process.runtime.version": .string(operatingSystem.version)

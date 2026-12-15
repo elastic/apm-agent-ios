@@ -57,18 +57,18 @@ public class AgentResource {
   static func get(useLegacyAttributeNames: Bool) -> Resource {
     let defaultResource = DefaultResources().get()
     var overridingAttributes = [
-      SemanticConventions.Telemetry.sdkName.rawValue: AttributeValue
-        .string("iOS")
+      SemanticConventions.Telemetry.distroName.rawValue: AttributeValue.string("elastic"),
+      SemanticConventions.Telemetry.distroVersion.rawValue: .string(ElasticApmAgent.elasticSwiftAgentVersion),
+      "agent.name": .string("iOS/swift")
     ]
 
+    if useLegacyAttributeNames {
+      overridingAttributes[SemanticConventions.Telemetry.sdkName.rawValue] = .string("iOS")
+      overridingAttributes[SemanticConventions.Telemetry.sdkVersion.rawValue] = .string(
+        LegacyAttributeNames.telemetrySDKVersionPrefix + ElasticApmAgent.elasticSwiftAgentVersion)
+    }
+
     let osDataSource = OperatingSystemDataSource()
-    overridingAttributes[SemanticConventions.Telemetry.sdkVersion.rawValue] =
-      AttributeValue.string(
-        useLegacyAttributeNames
-          ? LegacyAttributeNames.telemetrySDKVersionPrefix
-            + ElasticApmAgent.elasticSwiftAgentVersion
-          : ElasticApmAgent.elasticSwiftAgentVersion
-      )
     overridingAttributes[SemanticConventions.Process.runtimeName.rawValue] = AttributeValue
       .string(osDataSource.name)
     overridingAttributes[SemanticConventions.Process.runtimeVersion.rawValue] =
