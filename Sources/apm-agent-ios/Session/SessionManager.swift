@@ -14,6 +14,7 @@
 
 import Foundation
 import OpenTelemetryApi
+import OpenTelemetrySdk
 
 extension Notification.Name {
   public static let elasticSessionManagerDidRefreshSession = Notification.Name(
@@ -23,7 +24,8 @@ extension Notification.Name {
 public class SessionManager {
   static let sessionIdKey = "elastic.session.id"
   static let sessionTimerKey = "elastic.session.timer"
-  static let sessionStateKey = "elastic.session.state"
+  static let sessionPreviousIdKey = "elastic.session.previous_id"
+  static let sessionStartEventName = "session.start"
   static let sessionTimeout: TimeInterval = 30 * 60
   public static var instance = SessionManager()
 
@@ -49,36 +51,43 @@ public class SessionManager {
 
   private let defaults: UserDefaults
   private let now: () -> Date
+  private let clock: Clock
   private let lock = NSLock()
   // Persistence and notifications can invoke observers. They never hold the state lock.
   let storageQueue = DispatchQueue(label: "co.elastic.session.storage")
   private var current: Session
   private var lastUpdated: Date
-  private var writePending = false
   // Accessed only on storageQueue, including startup before a logger exists.
-  private var pendingStarts = [Session]()
+  private struct SessionStart {
+    let session: Session
+    let timestamp: Date
+  }
+  private var pendingStarts = [SessionStart]()
   private var eventLogger: OpenTelemetryApi.Logger?
 
-  init(userDefaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
+  init(
+    userDefaults: UserDefaults = .standard,
+    now: @escaping () -> Date = Date.init,
+    clock: Clock = NTPClock()
+  ) {
     defaults = userDefaults
     self.now = now
-    let saved = userDefaults.dictionary(forKey: Self.sessionStateKey)
-    let id = ((saved?["id"] as? String)
-      ?? userDefaults.string(forKey: Self.sessionIdKey)).flatMap(UUID.init(uuidString:))?.uuidString
+    self.clock = clock
+    let id = userDefaults.string(forKey: Self.sessionIdKey)
+      .flatMap(UUID.init(uuidString:))?.uuidString
     current = Session(
       id: id ?? UUID().uuidString,
-      previousId: saved?["previousId"] as? String)
+      previousId: userDefaults.string(forKey: Self.sessionPreviousIdKey))
     lastUpdated = Date(timeIntervalSince1970:
-      (saved?["lastUpdated"] as? TimeInterval)
-        ?? (userDefaults.object(forKey: Self.sessionTimerKey) as? TimeInterval)
+      (userDefaults.object(forKey: Self.sessionTimerKey) as? TimeInterval)
         ?? Date.distantPast.timeIntervalSince1970)
     if id == nil || !isValid() {
       // An absent installation has no predecessor; an expired saved session does.
       let previousId = id
       current = Session(id: UUID().uuidString, previousId: previousId)
       lastUpdated = now()
-      scheduleWrite()
-      notify(current, at: lastUpdated)
+      persist()
+      notify(current, at: lastUpdated, timestamp: clock.now)
     }
   }
 
@@ -88,32 +97,42 @@ public class SessionManager {
 
   func snapshot(_ update: Bool = true) -> Session {
     let date = now()
+    let timestamp = clock.now
     lock.lock()
-    defer { lock.unlock() }
+    var rotated = false
     if update {
       if abs(lastUpdated.timeIntervalSince(date)) >= Self.sessionTimeout {
         rotate(at: date)
+        rotated = true
       } else {
         lastUpdated = date
-        scheduleWrite()
+        persist()
       }
     }
-    return current
+    let session = current
+    lock.unlock()
+    if rotated {
+      notify(session, at: date, timestamp: timestamp)
+    }
+    return session
   }
 
   public func updateTimeout() {
     let date = now()
     lock.lock()
     lastUpdated = date
-    scheduleWrite()
+    persist()
     lock.unlock()
   }
 
   func refreshSession() {
     let date = now()
+    let timestamp = clock.now
     lock.lock()
     rotate(at: date)
+    let session = current
     lock.unlock()
+    notify(session, at: date, timestamp: timestamp)
   }
 
   func isValid() -> Bool {
@@ -127,22 +146,16 @@ public class SessionManager {
   private func rotate(at date: Date) {
     current = Session(id: UUID().uuidString, previousId: current.id)
     lastUpdated = date
-    scheduleWrite()
-    notify(current, at: date)
+    persist()
   }
 
-  private func scheduleWrite() {
-    guard !writePending else { return }
-    writePending = true
-    storageQueue.async { [self] in
-      lock.lock()
-      let session = current
-      let date = lastUpdated
-      writePending = false
-      lock.unlock()
-      var saved: [String: Any] = ["id": session.id, "lastUpdated": date.timeIntervalSince1970]
-      saved["previousId"] = session.previousId
-      defaults.set(saved, forKey: Self.sessionStateKey)
+  private func persist() {
+    let session = current
+    let date = lastUpdated
+    storageQueue.async { [defaults] in
+      defaults.set(session.id, forKey: Self.sessionIdKey)
+      defaults.set(session.previousId, forKey: Self.sessionPreviousIdKey)
+      defaults.set(date.timeIntervalSince1970, forKey: Self.sessionTimerKey)
     }
   }
 
@@ -157,23 +170,24 @@ public class SessionManager {
     }
   }
 
-  private func emitStart(_ session: Session) {
+  private func emitStart(_ start: SessionStart) {
     guard let eventLogger else {
-      pendingStarts.append(session)
+      pendingStarts.append(start)
       return
     }
     eventLogger.logRecordBuilder()
-      .setEventName("session.start")
-      .setAttributes(session.attributes)
+      .setEventName(Self.sessionStartEventName)
+      .setTimestamp(start.timestamp)
+      .setAttributes(start.session.attributes)
       .emit()
   }
 
-  private func notify(_ session: Session, at date: Date) {
-    storageQueue.async { [self] in
-      NotificationCenter.default.post(
-        name: .elasticSessionManagerDidRefreshSession, object: self,
-        userInfo: ["id": UUID(uuidString: session.id)!, "lastUpdated": date])
-      emitStart(session)
-    }
+  private func notify(_ session: Session, at date: Date, timestamp: Date) {
+    // The sampler must re-roll before the rotating caller can start another span.
+    NotificationCenter.default.post(
+      name: .elasticSessionManagerDidRefreshSession, object: self,
+      userInfo: ["id": UUID(uuidString: session.id)!, "lastUpdated": date])
+    let start = SessionStart(session: session, timestamp: timestamp)
+    storageQueue.async { [self] in emitStart(start) }
   }
 }

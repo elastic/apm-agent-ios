@@ -23,13 +23,15 @@ final class SessionManagerTests: XCTestCase {
   private var suite: String!
   private var original: SessionManager!
   private var date = Date()
+  private var clock: SessionTestClock!
 
   override func setUp() {
     suite = "SessionManagerTests.\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suite)!
     original = SessionManager.instance
     date = Date()
-    SessionManager.instance = SessionManager(userDefaults: defaults, now: { self.date })
+    clock = SessionTestClock(now: date.addingTimeInterval(120))
+    SessionManager.instance = SessionManager(userDefaults: defaults, now: { self.date }, clock: clock)
   }
 
   override func tearDown() {
@@ -63,12 +65,16 @@ final class SessionManagerTests: XCTestCase {
     date.addTimeInterval(48 * 60 * 60)
     let next = SessionManager.instance.snapshot()
     SessionManager.instance.storageQueue.sync {}
+    XCTAssertEqual(defaults.string(forKey: SessionManager.sessionIdKey), next.id)
+    XCTAssertEqual(defaults.string(forKey: SessionManager.sessionPreviousIdKey), first)
+    XCTAssertEqual(defaults.double(forKey: SessionManager.sessionTimerKey), date.timeIntervalSince1970)
+    XCTAssertNil(defaults.object(forKey: "elastic.session.state"))
     let restored = SessionManager(userDefaults: defaults, now: { self.date })
     XCTAssertEqual(restored.snapshot(false).id, next.id)
     XCTAssertEqual(restored.snapshot(false).previousId, first)
   }
 
-  func testLegacySessionIsRestoredAndBecomesPredecessor() {
+  func testSavedSessionIsRestoredAndBecomesPredecessor() {
     let legacyDefaults = UserDefaults(suiteName: suite + ".legacy")!
     defer { legacyDefaults.removePersistentDomain(forName: suite + ".legacy") }
     let id = UUID().uuidString
@@ -135,14 +141,20 @@ final class SessionManagerTests: XCTestCase {
   func testSessionStartsWaitForLoggerAndKeepTheirOriginalPair() throws {
     let manager = SessionManager.instance
     let first = manager.snapshot(false)
+    let firstTimestamp = clock.now
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
+    clock.now.addTimeInterval(10)
+    let secondTimestamp = clock.now
     let second = manager.snapshot()
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
+    clock.now.addTimeInterval(10)
+    let thirdTimestamp = clock.now
     let third = manager.snapshot()
+    clock.now.addTimeInterval(60)
     let logs = WaitingLogRecordExporter(numberToWaitFor: 3)
     let processor = ElasticLogRecordProcessor(
       logRecordExporter: logs, configuration: AgentConfiguration())
-    let provider = LoggerProviderBuilder().with(processors: [processor]).build()
+    let provider = LoggerProviderBuilder().with(clock: clock).with(processors: [processor]).build()
     defer { _ = processor.shutdown() }
     let logger = provider.loggerBuilder(instrumentationScopeName: "session-tests").build()
     manager.startEvents(logger: logger)
@@ -152,7 +164,10 @@ final class SessionManagerTests: XCTestCase {
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
     XCTAssertEqual(events.count, 3)
-    for (event, session) in zip(events, [first, second, third]) {
+    let starts = zip([first, second, third], [firstTimestamp, secondTimestamp, thirdTimestamp])
+    for (event, (session, timestamp)) in zip(events, starts) {
+      XCTAssertEqual(event.timestamp, timestamp)
+      XCTAssertEqual(event.observedTimestamp, clock.now)
       XCTAssertEqual(event.eventName, "session.start")
       XCTAssertEqual(event.attributes["session.id"], .string(session.id))
       XCTAssertEqual(event.attributes["session.previous_id"], session.previousId.map(AttributeValue.string))
@@ -191,19 +206,19 @@ final class SessionManagerTests: XCTestCase {
     let manager = SessionManager.instance
     manager.storageQueue.sync {}
     let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
-    var didNotify = false
+    let didNotify = DispatchSemaphore(value: 0)
     let observation = NotificationCenter.default.addObserver(
       forName: .elasticSessionManagerDidRefreshSession, object: nil, queue: nil
     ) { notification in
       guard notification.object as? SessionManager === manager else { return }
       XCTAssertEqual(manager.session(false), (notification.userInfo?["id"] as? UUID)?.uuidString)
-      didNotify = true
+      didNotify.signal()
     }
     defer { NotificationCenter.default.removeObserver(observation) }
     var configuration = AgentConfiguration()
     configuration.logFilters = [SignalFilter<ReadableLogRecord> { record in
       if record.attributes["session.previous_id"] != nil {
-        XCTAssertTrue(didNotify)
+        XCTAssertEqual(didNotify.wait(timeout: .now()), .success)
       }
       return true
     }]
@@ -241,4 +256,53 @@ final class SessionManagerTests: XCTestCase {
     XCTAssertEqual(events[0].eventName, "app-event")
   }
 
+  func testRotatingLogRerollsRegisteredSamplerBeforeReturning() throws {
+    let manager = SessionManager.instance
+    manager.storageQueue.sync {}
+    let sampler = SessionSampler { 0.0 }
+    let spans = WaitingSpanExporter(numberToWaitFor: 1)
+    let tracerProvider = TracerProviderBuilder().with(sampler: sampler)
+      .add(spanProcessor: ElasticSpanProcessor(
+        spanExporter: spans, agentConfiguration: AgentConfiguration())).build()
+    let logProcessor = ElasticLogRecordProcessor(
+      logRecordExporter: WaitingLogRecordExporter(numberToWaitFor: 1),
+      configuration: AgentConfiguration())
+    let loggerProvider = LoggerProviderBuilder().with(processors: [logProcessor]).build()
+    defer {
+      tracerProvider.shutdown()
+      _ = logProcessor.shutdown()
+    }
+    let tracer = tracerProvider.get(instrumentationName: "session-sampling-tests")
+    let first = tracer.spanBuilder(spanName: "before-rotation").setNoParent().startSpan()
+    XCTAssertTrue(first.isRecording)
+    first.end()
+    let previousId = manager.session(false)
+
+    let queueBlocked = expectation(description: "persistence is held")
+    let releaseQueue = DispatchSemaphore(value: 0)
+    manager.storageQueue.async {
+      queueBlocked.fulfill()
+      releaseQueue.wait()
+    }
+    wait(for: [queueBlocked], timeout: 2)
+    defer { releaseQueue.signal() }
+    date.addTimeInterval(SessionManager.sessionTimeout + 1)
+    loggerProvider.loggerBuilder(instrumentationScopeName: "session-sampling-tests").build()
+      .logRecordBuilder().setEventName("rotate-session").emit()
+    XCTAssertNotEqual(manager.session(false), previousId)
+    let next = tracer.spanBuilder(spanName: "after-rotation").setNoParent().startSpan()
+    XCTAssertFalse(next.isRecording)
+    next.end()
+    tracerProvider.forceFlush()
+    XCTAssertEqual(try XCTUnwrap(spans.waitForExport()).count, 1)
+  }
+
+}
+
+private final class SessionTestClock: Clock {
+  var now: Date
+
+  init(now: Date) {
+    self.now = now
+  }
 }
