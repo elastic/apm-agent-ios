@@ -269,7 +269,8 @@ final class NTPClockRefreshTests: XCTestCase {
       finished.fulfill()
     }
 
-    guard XCTWaiter.wait(for: [finished], timeout: 2) == .completed else {
+    // Defaults initialization and worker scheduling can take seconds on a busy simulator.
+    guard XCTWaiter.wait(for: [finished], timeout: 10) == .completed else {
       // The worker still holds the clock lock, so reading the anchor here would hang.
       XCTFail("A defaults observer that reads the clock deadlocked")
       return

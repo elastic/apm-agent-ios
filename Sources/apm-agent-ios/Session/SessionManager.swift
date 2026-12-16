@@ -55,6 +55,7 @@ public class SessionManager {
   private let lock = NSLock()
   // Persistence and notifications can invoke observers. They never hold the state lock.
   let storageQueue = DispatchQueue(label: "co.elastic.session.storage")
+  private let storageQueueKey = DispatchSpecificKey<Void>()
   private var current: Session
   private var lastUpdated: Date
   // Accessed only on storageQueue, including startup before a logger exists.
@@ -73,6 +74,7 @@ public class SessionManager {
     defaults = userDefaults
     self.now = now
     self.clock = clock
+    storageQueue.setSpecific(key: storageQueueKey, value: ())
     let id = userDefaults.string(forKey: Self.sessionIdKey)
       .flatMap(UUID.init(uuidString:))?.uuidString
     current = Session(
@@ -168,6 +170,12 @@ public class SessionManager {
         emitStart(session)
       }
     }
+  }
+
+  func flushSessionStarts() {
+    // Filters may flush reentrantly while this queue is already emitting a start.
+    guard DispatchQueue.getSpecific(key: storageQueueKey) == nil else { return }
+    storageQueue.sync {}
   }
 
   private func emitStart(_ start: SessionStart) {

@@ -256,6 +256,75 @@ final class SessionManagerTests: XCTestCase {
     XCTAssertEqual(events[0].eventName, "app-event")
   }
 
+  func testPublicFlushIncludesQueuedSessionStarts() throws {
+    let previousAgent = ElasticApmAgent.shared()
+    let previousTracer = OpenTelemetry.instance.tracerProvider
+    let previousLogger = OpenTelemetry.instance.loggerProvider
+    let previousMeter = OpenTelemetry.instance.meterProvider
+    let previousRecording = CentralConfig().config
+    CentralConfig().config = nil
+    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
+    let manager = SessionManager.instance
+    let idleClock = NTPClockSynchronizer(transport: nil)
+    var configuration = AgentConfigBuilder().withExportUrl(URL(string: "http://127.0.0.1:9")!).build()
+    configuration.logFilters = [SignalFilter<ReadableLogRecord> { record in
+      if record.eventName == "session.start", record.attributes["session.previous_id"] != nil {
+        ElasticApmAgent.flushLogRecords()
+      }
+      return true
+    }]
+    ElasticApmAgent.start(
+      with: configuration,
+      InstrumentationConfigBuilder().withCrashReporting(false)
+        .withURLSessionInstrumentation(false).withViewControllerInstrumentation(false)
+        .withSystemMetrics(false).withLifecycleEvents(false).build(),
+      clockSynchronizer: idleClock,
+      exporters: .init(
+        metric: WaitingMetricExporter(numberToWaitFor: 1),
+        trace: WaitingSpanExporter(numberToWaitFor: 1), log: logs))
+    let agent = try XCTUnwrap(ElasticApmAgent.shared())
+    defer {
+      _ = agent.openTelemetry.logRecordProcessor?.shutdown()
+      (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.shutdown()
+      _ = (OpenTelemetry.instance.meterProvider as? MeterProviderSdk)?.shutdown()
+      ElasticApmAgent.instance = previousAgent
+      OpenTelemetry.registerTracerProvider(tracerProvider: previousTracer)
+      OpenTelemetry.registerLoggerProvider(loggerProvider: previousLogger)
+      OpenTelemetry.registerMeterProvider(meterProvider: previousMeter)
+      CentralConfig().config = previousRecording
+    }
+    manager.storageQueue.sync {}
+    ElasticApmAgent.flushLogRecords()
+    _ = try XCTUnwrap(logs.waitForExport())
+
+    let queueBlocked = expectation(description: "session event delivery held")
+    let releaseQueue = DispatchSemaphore(value: 0)
+    manager.storageQueue.async {
+      queueBlocked.fulfill()
+      releaseQueue.wait()
+    }
+    wait(for: [queueBlocked], timeout: 10)
+    date.addTimeInterval(SessionManager.sessionTimeout + 1)
+    OpenTelemetry.instance.loggerProvider.loggerBuilder(instrumentationScopeName: "public-flush-test")
+      .build().logRecordBuilder().setEventName("activity").emit()
+    let session = manager.snapshot(false)
+    let flushed = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      ElasticApmAgent.flushLogRecords()
+      flushed.signal()
+    }
+    let earlyResult = flushed.wait(timeout: .now() + 0.1)
+    releaseQueue.signal()
+    if earlyResult == .timedOut {
+      XCTAssertEqual(flushed.wait(timeout: .now() + 10), .success)
+    }
+    XCTAssertEqual(earlyResult, .timedOut, "Flush returned before the session start reached the processor")
+    let events = try XCTUnwrap(logs.waitForExport())
+    XCTAssertEqual(events.count, 2)
+    XCTAssertEqual(Set(events.compactMap(\.eventName)), ["activity", "session.start"])
+    XCTAssertTrue(events.allSatisfy { $0.attributes["session.id"] == .string(session.id) })
+  }
+
   func testRotatingLogRerollsRegisteredSamplerBeforeReturning() throws {
     let manager = SessionManager.instance
     manager.storageQueue.sync {}
