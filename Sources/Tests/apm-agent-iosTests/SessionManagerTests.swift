@@ -23,19 +23,16 @@ final class SessionManagerTests: XCTestCase {
   private var suite: String!
   private var original: SessionManager!
   private var date = Date()
-  private var clock: SessionTestClock!
 
   override func setUp() {
     suite = "SessionManagerTests.\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suite)!
     original = SessionManager.instance
     date = Date()
-    clock = SessionTestClock(now: date.addingTimeInterval(120))
-    SessionManager.instance = SessionManager(userDefaults: defaults, now: { self.date }, clock: clock)
+    SessionManager.instance = SessionManager(userDefaults: defaults, now: { self.date })
   }
 
   override func tearDown() {
-    SessionManager.instance.flushSessionStarts()
     SessionManager.instance.storageQueue.sync {}
     SessionManager.instance = original
     defaults.removePersistentDomain(forName: suite)
@@ -124,6 +121,52 @@ final class SessionManagerTests: XCTestCase {
     }
   }
 
+  func testExportedSpansAndLogsKeepCallerSessionIdentity() throws {
+    SessionManager.instance.refreshSession()
+    let spans = WaitingSpanExporter(numberToWaitFor: 2)
+    let logs = WaitingLogRecordExporter(numberToWaitFor: 2)
+    let provider = TracerProviderBuilder().add(spanProcessor: ElasticSpanProcessor(
+      spanExporter: spans, agentConfiguration: AgentConfiguration())).build()
+    let logProcessor = ElasticLogRecordProcessor(
+      logRecordExporter: logs, configuration: AgentConfiguration())
+    let loggerProvider = LoggerProviderBuilder().with(processors: [logProcessor]).build()
+    defer {
+      provider.shutdown()
+      _ = logProcessor.shutdown()
+    }
+    let tracer = provider.get(instrumentationName: "session-tests")
+    let logger = loggerProvider.loggerBuilder(instrumentationScopeName: "session-tests").build()
+    let callerId = UUID().uuidString
+    let callerPreviousId = UUID().uuidString
+    for previousId in [nil, callerPreviousId] {
+      let span = tracer.spanBuilder(spanName: previousId == nil ? "id-only" : "pair")
+        .setAttribute(key: "session.id", value: callerId)
+      var attributes: [String: AttributeValue] = ["session.id": .string(callerId)]
+      if let previousId {
+        span.setAttribute(key: "session.previous_id", value: previousId)
+        attributes["session.previous_id"] = .string(previousId)
+      }
+      span.startSpan().end()
+      logger.logRecordBuilder().setEventName(previousId == nil ? "id-only" : "pair")
+        .setAttributes(attributes).emit()
+    }
+    provider.forceFlush()
+    _ = logProcessor.forceFlush()
+    let exportedSpans = try XCTUnwrap(spans.waitForExport())
+    let exportedLogs = try XCTUnwrap(logs.waitForExport())
+    XCTAssertEqual(exportedSpans.count, 2)
+    XCTAssertEqual(exportedLogs.count, 2)
+    for name in ["id-only", "pair"] {
+      for attributes in [
+        try XCTUnwrap(exportedSpans.first { $0.name == name }).attributes,
+        try XCTUnwrap(exportedLogs.first { $0.eventName == name }).attributes
+      ] {
+        XCTAssertEqual(attributes["session.id"], .string(callerId))
+        XCTAssertEqual(attributes["session.previous_id"], name == "pair" ? .string(callerPreviousId) : nil)
+      }
+    }
+  }
+
   func testConcurrentActivityRotatesOnceAndKeepsPairTogether() {
     let first = SessionManager.instance.session()
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
@@ -142,33 +185,23 @@ final class SessionManagerTests: XCTestCase {
   func testSessionStartsWaitForLoggerAndKeepTheirOriginalPair() throws {
     let manager = SessionManager.instance
     let first = manager.snapshot(false)
-    let firstTimestamp = clock.now
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
-    clock.now.addTimeInterval(10)
-    let secondTimestamp = clock.now
     let second = manager.snapshot()
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
-    clock.now.addTimeInterval(10)
-    let thirdTimestamp = clock.now
     let third = manager.snapshot()
-    clock.now.addTimeInterval(60)
     let logs = WaitingLogRecordExporter(numberToWaitFor: 3)
     let processor = ElasticLogRecordProcessor(
       logRecordExporter: logs, configuration: AgentConfiguration())
-    let provider = LoggerProviderBuilder().with(clock: clock).with(processors: [processor]).build()
+    let provider = LoggerProviderBuilder().with(processors: [processor]).build()
     defer { _ = processor.shutdown() }
     let logger = provider.loggerBuilder(instrumentationScopeName: "session-tests").build()
     manager.startEvents(logger: logger)
     manager.startEvents(logger: logger)
     _ = manager.session()
-    manager.flushSessionStarts()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
     XCTAssertEqual(events.count, 3)
-    let starts = zip([first, second, third], [firstTimestamp, secondTimestamp, thirdTimestamp])
-    for (event, (session, timestamp)) in zip(events, starts) {
-      XCTAssertEqual(event.timestamp, timestamp)
-      XCTAssertEqual(event.observedTimestamp, clock.now)
+    for (event, session) in zip(events, [first, second, third]) {
       XCTAssertEqual(event.eventName, "session.start")
       XCTAssertEqual(event.attributes["session.id"], .string(session.id))
       XCTAssertEqual(event.attributes["session.previous_id"], session.previousId.map(AttributeValue.string))
@@ -189,12 +222,10 @@ final class SessionManagerTests: XCTestCase {
     defer { _ = processor.shutdown() }
     restored.startEvents(logger: provider.loggerBuilder(instrumentationScopeName: "session-tests").build())
     _ = restored.session()
-    restored.flushSessionStarts()
     _ = processor.forceFlush()
     XCTAssertNil(logs.waitForExport(timeout: 0.05))
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
     let next = restored.snapshot()
-    restored.flushSessionStarts()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
     XCTAssertEqual(events.count, 1)
@@ -227,12 +258,10 @@ final class SessionManagerTests: XCTestCase {
     let provider = LoggerProviderBuilder().with(processors: [processor]).build()
     defer { _ = processor.shutdown() }
     manager.startEvents(logger: provider.loggerBuilder(instrumentationScopeName: "session-tests").build())
-    manager.flushSessionStarts()
     _ = processor.forceFlush()
     _ = logs.waitForExport()
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
     DispatchQueue.concurrentPerform(iterations: 100) { _ in _ = manager.session() }
-    manager.flushSessionStarts()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
     XCTAssertEqual(events.count, 1)
@@ -249,7 +278,6 @@ final class SessionManagerTests: XCTestCase {
     defer { _ = processor.shutdown() }
     let logger = provider.loggerBuilder(instrumentationScopeName: "session-tests").build()
     manager.startEvents(logger: logger)
-    manager.flushSessionStarts()
     logger.logRecordBuilder().setEventName("app-event").emit()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
@@ -257,121 +285,45 @@ final class SessionManagerTests: XCTestCase {
     XCTAssertEqual(events[0].eventName, "app-event")
   }
 
-  func testPublicFlushIncludesQueuedSessionStarts() throws {
-    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
-    try withPublicAgent(logs: logs) { manager in
-      manager.storageQueue.sync {}
-      ElasticApmAgent.flushLogRecords()
-      _ = try XCTUnwrap(logs.waitForExport())
-
-      let queueBlocked = expectation(description: "session event delivery held")
-      let releaseQueue = DispatchSemaphore(value: 0)
-      manager.eventQueue.async {
-        queueBlocked.fulfill()
-        releaseQueue.wait()
-      }
-      wait(for: [queueBlocked], timeout: 10)
-      date.addTimeInterval(SessionManager.sessionTimeout + 1)
-      OpenTelemetry.instance.loggerProvider.loggerBuilder(instrumentationScopeName: "public-flush-test")
-        .build().logRecordBuilder().setEventName("activity").emit()
-      let session = manager.snapshot(false)
-      let flushed = DispatchSemaphore(value: 0)
-      DispatchQueue.global().async {
-        ElasticApmAgent.flushLogRecords()
-        flushed.signal()
-      }
-      let earlyResult = flushed.wait(timeout: .now() + 0.1)
-      releaseQueue.signal()
-      if earlyResult == .timedOut {
-        XCTAssertEqual(flushed.wait(timeout: .now() + 10), .success)
-      }
-      XCTAssertEqual(earlyResult, .timedOut, "Flush returned before the session start reached the processor")
-      let events = try XCTUnwrap(logs.waitForExport())
-      XCTAssertEqual(events.count, 2)
-      XCTAssertEqual(Set(events.compactMap(\.eventName)), ["activity", "session.start"])
-      XCTAssertTrue(events.allSatisfy { $0.attributes["session.id"] == .string(session.id) })
-    }
-  }
-
-  func testMainThreadFlushDoesNotWaitForDefaultsObservers() throws {
-    XCTAssertTrue(Thread.isMainThread)
-    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
-    try withPublicAgent(logs: logs) { manager in
-      manager.storageQueue.sync {}
-      ElasticApmAgent.flushLogRecords()
-      _ = try XCTUnwrap(logs.waitForExport())
-      let observed = DispatchSemaphore(value: 0)
-      let observer = NotificationCenter.default.addObserver(
-        forName: UserDefaults.didChangeNotification, object: defaults, queue: .main
-      ) { _ in
-        XCTAssertTrue(Thread.isMainThread)
-        observed.signal()
-      }
-      defer { NotificationCenter.default.removeObserver(observer) }
-
-      // Main cannot deliver the observer until flush returns. Waiting for persistence
-      // here would leave its writer waiting for main, and main waiting for the writer.
-      date.addTimeInterval(SessionManager.sessionTimeout + 1)
-      let session = manager.snapshot()
-      let returned = DispatchSemaphore(value: 0)
-      let checked = expectation(description: "main-thread flush returns within its deadline")
-      DispatchQueue.global().async {
-        XCTAssertEqual(returned.wait(timeout: .now() + 10), .success,
-                       "Main-thread flush waited for defaults observers")
-        checked.fulfill()
-      }
-      ElasticApmAgent.flushLogRecords()
-      returned.signal()
-      let events = try XCTUnwrap(logs.waitForExport())
-      XCTAssertEqual(events.count, 1)
-      XCTAssertEqual(events[0].eventName, "session.start")
-      XCTAssertEqual(events[0].attributes["session.id"], .string(session.id))
-      let persisted = expectation(description: "defaults writes finish")
-      manager.storageQueue.async { persisted.fulfill() }
-      wait(for: [checked, persisted], timeout: 10)
-      XCTAssertEqual(observed.wait(timeout: .now()), .success)
-    }
-  }
-
-  private func withPublicAgent(
-    logs: WaitingLogRecordExporter, _ body: (SessionManager) throws -> Void
-  ) throws {
-    let previousAgent = ElasticApmAgent.shared()
-    let previousTracer = OpenTelemetry.instance.tracerProvider
-    let previousLogger = OpenTelemetry.instance.loggerProvider
-    let previousMeter = OpenTelemetry.instance.meterProvider
-    let previousRecording = CentralConfig().config
-    CentralConfig().config = nil
+  func testSpanAndLogRotationsEachExportOneSessionStart() throws {
     let manager = SessionManager.instance
-    let idleClock = NTPClockSynchronizer(transport: nil)
-    var configuration = AgentConfigBuilder().withExportUrl(URL(string: "http://127.0.0.1:9")!).build()
-    configuration.logFilters = [SignalFilter<ReadableLogRecord> { record in
-      if record.eventName == "session.start", record.attributes["session.previous_id"] != nil {
-        ElasticApmAgent.flushLogRecords()
-      }
-      return true
-    }]
-    ElasticApmAgent.start(
-      with: configuration,
-      InstrumentationConfigBuilder().withCrashReporting(false)
-        .withURLSessionInstrumentation(false).withViewControllerInstrumentation(false)
-        .withSystemMetrics(false).withLifecycleEvents(false).build(),
-      clockSynchronizer: idleClock,
-      exporters: .init(
-        metric: WaitingMetricExporter(numberToWaitFor: 1),
-        trace: WaitingSpanExporter(numberToWaitFor: 1), log: logs))
-    let agent = try XCTUnwrap(ElasticApmAgent.shared())
+    let spans = WaitingSpanExporter(numberToWaitFor: 1)
+    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
+    let tracerProvider = TracerProviderBuilder().add(spanProcessor: ElasticSpanProcessor(
+      spanExporter: spans, agentConfiguration: AgentConfiguration())).build()
+    let logProcessor = ElasticLogRecordProcessor(
+      logRecordExporter: logs, configuration: AgentConfiguration())
+    let loggerProvider = LoggerProviderBuilder().with(processors: [logProcessor]).build()
     defer {
-      _ = agent.openTelemetry.logRecordProcessor?.shutdown()
-      (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.shutdown()
-      _ = (OpenTelemetry.instance.meterProvider as? MeterProviderSdk)?.shutdown()
-      ElasticApmAgent.instance = previousAgent
-      OpenTelemetry.registerTracerProvider(tracerProvider: previousTracer)
-      OpenTelemetry.registerLoggerProvider(loggerProvider: previousLogger)
-      OpenTelemetry.registerMeterProvider(meterProvider: previousMeter)
-      CentralConfig().config = previousRecording
+      tracerProvider.shutdown()
+      _ = logProcessor.shutdown()
     }
-    try body(manager)
+    let tracer = tracerProvider.get(instrumentationName: "session-tests")
+    let logger = loggerProvider.loggerBuilder(instrumentationScopeName: "session-tests").build()
+    manager.startEvents(logger: logger)
+    _ = logProcessor.forceFlush()
+    XCTAssertEqual(try XCTUnwrap(logs.waitForExport()).count, 1)
+
+    for trigger in ["span", "log"] {
+      let previousId = manager.session(false)
+      date.addTimeInterval(SessionManager.sessionTimeout + 1)
+      if trigger == "span" {
+        tracer.spanBuilder(spanName: "rotate-session").startSpan().end()
+        tracerProvider.forceFlush()
+        XCTAssertEqual(try XCTUnwrap(spans.waitForExport()).count, 1)
+      } else {
+        logger.logRecordBuilder().setEventName("rotate-session").emit()
+      }
+      _ = logProcessor.forceFlush()
+      let records = try XCTUnwrap(logs.waitForExport())
+      XCTAssertEqual(records.count, trigger == "span" ? 1 : 2)
+      let starts = records.filter { $0.eventName == "session.start" }
+      XCTAssertEqual(starts.count, 1)
+      let start = try XCTUnwrap(starts.first)
+      XCTAssertEqual(start.attributes["session.id"], .string(manager.session(false)))
+      XCTAssertEqual(start.attributes["session.previous_id"], .string(previousId))
+      XCTAssertNotEqual(start.attributes["session.id"], start.attributes["session.previous_id"])
+    }
   }
 
   func testRotatingLogRerollsRegisteredSamplerBeforeReturning() throws {
@@ -415,12 +367,4 @@ final class SessionManagerTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(spans.waitForExport()).count, 1)
   }
 
-}
-
-private final class SessionTestClock: Clock {
-  var now: Date
-
-  init(now: Date) {
-    self.now = now
-  }
 }

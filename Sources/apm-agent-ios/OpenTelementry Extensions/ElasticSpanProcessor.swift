@@ -65,9 +65,7 @@ public struct ElasticSpanProcessor: SpanProcessor {
         return newAttributes
       }
       .join { attributes in
-        var newAttributes = attributes
-        newAttributes = SessionManager.instance.snapshot().appending(to: newAttributes)
-        return newAttributes
+        SessionManager.instance.appendingSession(to: attributes)
       }
   }
 

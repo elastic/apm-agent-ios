@@ -21,8 +21,7 @@ public class ElasticApmAgent {
   static func start(
     with configuration: AgentConfiguration,
     _ instrumentationConfiguration: InstrumentationConfiguration,
-    clockSynchronizer: NTPClockSynchronizer,
-    exporters: OpenTelemetryInitializer.Exporters? = nil
+    clockSynchronizer: NTPClockSynchronizer
   ) {
     var configuration = configuration
     if !configuration.enableAgent {
@@ -45,8 +44,7 @@ public class ElasticApmAgent {
     clockSynchronizer.start()
 
     instance = ElasticApmAgent(
-      configuration: configuration, instrumentationConfiguration: instrumentationConfiguration,
-      exporters: exporters)
+      configuration: configuration, instrumentationConfiguration: instrumentationConfiguration)
   }
 
   @available(
@@ -65,14 +63,12 @@ public class ElasticApmAgent {
   /// Hands pending log records to the exporter and waits for an export already in progress.
   /// Call where blocking is acceptable.
   public static func flushLogRecords() {
-    guard let agent = shared() else { return }
-    SessionManager.instance.flushSessionStarts()
-    agent.openTelemetry.flushLogRecords()
+    shared()?.openTelemetry.flushLogRecords()
   }
 
   private static let instanceLock = NSLock()
   private static var storedInstance: ElasticApmAgent?
-  static var instance: ElasticApmAgent? {
+  private static var instance: ElasticApmAgent? {
     get {
       instanceLock.lock()
       defer { instanceLock.unlock() }
@@ -107,8 +103,7 @@ public class ElasticApmAgent {
   let crashConfig = CrashManagerConfiguration()
 
   private init(
-    configuration: AgentConfiguration, instrumentationConfiguration: InstrumentationConfiguration,
-    exporters: OpenTelemetryInitializer.Exporters?
+    configuration: AgentConfiguration, instrumentationConfiguration: InstrumentationConfiguration
   ) {
     let resource = AgentResource.get(configuration: configuration)
 
@@ -135,7 +130,7 @@ public class ElasticApmAgent {
     instrumentation = InstrumentationWrapper(config: agentConfigManager)
 
     group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-    openTelemetry = OpenTelemetryInitializer(group: group, sessionSampler: sessionSampler, exporters: exporters)
+    openTelemetry = OpenTelemetryInitializer(group: group, sessionSampler: sessionSampler)
 
       if agentConfigManager.agent.connectionType == .grpc {
         crashLogExporter = openTelemetry.initialize(agentConfigManager)

@@ -40,43 +40,24 @@ public class SessionManager {
       }
       return attributes
     }
-
-    func appending(to attributes: [String: AttributeValue]) -> [String: AttributeValue] {
-      var result = attributes
-      result.removeValue(forKey: SemanticConventions.Session.previousId.rawValue)
-      result.merge(self.attributes) { _, session in session }
-      return result
-    }
   }
 
   private let defaults: UserDefaults
   private let now: () -> Date
-  private let clock: Clock
   private let lock = NSLock()
   // Persistence and notifications can invoke observers. They never hold the state lock.
   let storageQueue = DispatchQueue(label: "co.elastic.session.storage")
-  // Flushing starts must not wait for defaults observers on the storage queue.
-  let eventQueue = DispatchQueue(label: "co.elastic.session.events")
-  private let eventQueueKey = DispatchSpecificKey<Void>()
   private var current: Session
   private var lastUpdated: Date
-  // Accessed only on eventQueue, including startup before a logger exists.
-  private struct SessionStart {
-    let session: Session
-    let timestamp: Date
-  }
-  private var pendingStarts = [SessionStart]()
+  private var pendingStarts = [Session]()
   private var eventLogger: OpenTelemetryApi.Logger?
 
   init(
     userDefaults: UserDefaults = .standard,
-    now: @escaping () -> Date = Date.init,
-    clock: Clock = NTPClock()
+    now: @escaping () -> Date = Date.init
   ) {
     defaults = userDefaults
     self.now = now
-    self.clock = clock
-    eventQueue.setSpecific(key: eventQueueKey, value: ())
     let id = userDefaults.string(forKey: Self.sessionIdKey)
       .flatMap(UUID.init(uuidString:))?.uuidString
     current = Session(
@@ -91,7 +72,7 @@ public class SessionManager {
       current = Session(id: UUID().uuidString, previousId: previousId)
       lastUpdated = now()
       persist()
-      notify(current, at: lastUpdated, timestamp: clock.now)
+      notify(current, at: lastUpdated)
     }
   }
 
@@ -101,7 +82,6 @@ public class SessionManager {
 
   func snapshot(_ update: Bool = true) -> Session {
     let date = now()
-    let timestamp = clock.now
     lock.lock()
     var rotated = false
     if update {
@@ -116,9 +96,17 @@ public class SessionManager {
     let session = current
     lock.unlock()
     if rotated {
-      notify(session, at: date, timestamp: timestamp)
+      notify(session, at: date)
     }
     return session
+  }
+
+  func appendingSession(to attributes: [String: AttributeValue]) -> [String: AttributeValue] {
+    guard attributes[SemanticConventions.Session.id.rawValue] == nil else { return attributes }
+    var result = attributes
+    result.removeValue(forKey: SemanticConventions.Session.previousId.rawValue)
+    result.merge(snapshot().attributes) { _, session in session }
+    return result
   }
 
   public func updateTimeout() {
@@ -131,12 +119,11 @@ public class SessionManager {
 
   func refreshSession() {
     let date = now()
-    let timestamp = clock.now
     lock.lock()
     rotate(at: date)
     let session = current
     lock.unlock()
-    notify(session, at: date, timestamp: timestamp)
+    notify(session, at: date)
   }
 
   func isValid() -> Bool {
@@ -164,40 +151,36 @@ public class SessionManager {
   }
 
   func startEvents(logger: OpenTelemetryApi.Logger) {
-    eventQueue.async { [self] in
-      eventLogger = logger
-      let starts = pendingStarts
-      pendingStarts.removeAll()
-      for session in starts {
-        emitStart(session)
-      }
+    lock.lock()
+    eventLogger = logger
+    let starts = pendingStarts
+    pendingStarts.removeAll()
+    lock.unlock()
+    for session in starts {
+      emitStart(session, logger: logger)
     }
   }
 
-  func flushSessionStarts() {
-    // Filters may flush reentrantly while this queue is already emitting a start.
-    guard DispatchQueue.getSpecific(key: eventQueueKey) == nil else { return }
-    eventQueue.sync {}
-  }
-
-  private func emitStart(_ start: SessionStart) {
-    guard let eventLogger else {
-      pendingStarts.append(start)
-      return
-    }
-    eventLogger.logRecordBuilder()
+  private func emitStart(_ session: Session, logger: OpenTelemetryApi.Logger) {
+    logger.logRecordBuilder()
       .setEventName(Self.sessionStartEventName)
-      .setTimestamp(start.timestamp)
-      .setAttributes(start.session.attributes)
+      .setAttributes(session.attributes)
       .emit()
   }
 
-  private func notify(_ session: Session, at date: Date, timestamp: Date) {
+  private func notify(_ session: Session, at date: Date) {
     // The sampler must re-roll before the rotating caller can start another span.
     NotificationCenter.default.post(
       name: .elasticSessionManagerDidRefreshSession, object: self,
       userInfo: ["id": UUID(uuidString: session.id)!, "lastUpdated": date])
-    let start = SessionStart(session: session, timestamp: timestamp)
-    eventQueue.async { [self] in emitStart(start) }
+    lock.lock()
+    let logger = eventLogger
+    if logger == nil {
+      pendingStarts.append(session)
+    }
+    lock.unlock()
+    if let logger {
+      emitStart(session, logger: logger)
+    }
   }
 }

@@ -51,21 +51,7 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
       return
     }
     var appendedLogRecord = MutableLogRecord(from: logRecord)
-    let session: SessionManager.Session
-    if logRecord.eventName == SessionManager.sessionStartEventName,
-       case let .string(id)? = logRecord.attributes[SemanticConventions.Session.id.rawValue] {
-      // A queued start belongs to its original session, even after another rotation.
-      let previousId: String?
-      if case let .string(previous)? = logRecord.attributes[SemanticConventions.Session.previousId.rawValue] {
-        previousId = previous
-      } else {
-        previousId = nil
-      }
-      session = SessionManager.Session(id: id, previousId: previousId)
-    } else {
-      session = SessionManager.instance.snapshot()
-    }
-    appendedLogRecord.attributes = session.appending(
+    appendedLogRecord.attributes = SessionManager.instance.appendingSession(
       to: attributeInterceptor.intercept(appendedLogRecord.attributes))
 
     let finalLogRecord = appendedLogRecord.finish()
