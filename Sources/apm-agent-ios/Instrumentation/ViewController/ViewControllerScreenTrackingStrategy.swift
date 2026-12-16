@@ -24,6 +24,7 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
   private let screens = NSMapTable<UIViewController, ScreenState>.weakToStrongObjects()
   // UIKit callbacks and all strategy state are confined to the main thread.
   private static var active: ViewControllerScreenTrackingStrategy?
+  private static var pendingLoadKey: UInt8 = 0
 
   public init(
     resolver: @escaping (UIViewController) -> String? = ViewControllerScreenTrackingStrategy.defaultResolver
@@ -74,23 +75,34 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
     if state.appeared {
       load.end()
     } else {
-      state.load = load
+      objc_setAssociatedObject(
+        controller, &Self.pendingLoadKey, PendingLoad(load), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
 
   private func viewAppeared(_ controller: UIViewController) {
     guard let state = screens.object(forKey: controller), let name = state.name else { return }
     state.appeared = true
-    let load = state.load
-    state.load = nil
-    load?.end()
+    objc_setAssociatedObject(controller, &Self.pendingLoadKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     recorder?.setCurrentScreen(name)
   }
 
   private final class ScreenState {
     var name: String?
-    var load: ScreenLoad?
     var appeared = false
+  }
+
+  // The controller owns this guard; cleanup touches only the thread-safe load handle.
+  private final class PendingLoad {
+    private let load: ScreenLoad
+
+    init(_ load: ScreenLoad) {
+      self.load = load
+    }
+
+    deinit {
+      load.end()
+    }
   }
 
   private static let installed: Void = {

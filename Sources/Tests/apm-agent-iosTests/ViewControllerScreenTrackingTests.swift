@@ -93,6 +93,63 @@ final class ViewControllerScreenTrackingTests: XCTestCase {
     try assertCurrent("CartController", harness)
   }
 
+  func testDeallocatingNeverShownControllerExportsItsLoadAndClearsParent() throws {
+    let harness = ScreenLoadTelemetryHarness()
+    defer { finish(harness) }
+    start()
+    weak var released: CartController?
+    autoreleasepool {
+      let controller = CartController()
+      released = controller
+      controller.loadViewIfNeeded()
+      withExtendedLifetime(controller) {
+        harness.tracer.spanBuilder(spanName: "during").startSpan().end()
+      }
+    }
+    XCTAssertNil(released)
+    harness.tracer.spanBuilder(spanName: "after").startSpan().end()
+    let spans = try harness.spans()
+    let loads = spans.filter { $0.name == "elastic.app.screen.load" }
+    XCTAssertEqual(loads.count, 1)
+    let load = try XCTUnwrap(loads.first)
+    XCTAssertEqual(load.attributes["app.screen.name"], .string("CartController"))
+    XCTAssertEqual(spans.count, 3)
+    XCTAssertEqual(spans.first { $0.name == "during" }?.parentSpanId, load.spanId)
+    XCTAssertNil(spans.first { $0.name == "after" }?.parentSpanId)
+  }
+
+  func testDeallocatingSupersededControllerLeavesNewerLoadOpen() throws {
+    let harness = ScreenLoadTelemetryHarness()
+    defer { finish(harness) }
+    start()
+    let newer = DetailController()
+    weak var released: CartController?
+    autoreleasepool {
+      let older = CartController()
+      released = older
+      older.loadViewIfNeeded()
+      withExtendedLifetime(older) {
+        newer.loadViewIfNeeded()
+      }
+    }
+    XCTAssertNil(released)
+    harness.tracer.spanBuilder(spanName: "during-newer").startSpan().end()
+    let during = try harness.spans()
+    XCTAssertEqual(during.count, 2)
+    let superseded = during.filter { $0.name == "elastic.app.screen.load" }
+    XCTAssertEqual(superseded.count, 1)
+    XCTAssertEqual(superseded.first?.attributes["app.screen.name"], .string("CartController"))
+
+    appear(newer)
+    harness.tracer.spanBuilder(spanName: "after-newer").startSpan().end()
+    let finished = try harness.spans()
+    XCTAssertEqual(finished.count, 2)
+    let load = try XCTUnwrap(finished.first { $0.name == "elastic.app.screen.load" })
+    XCTAssertEqual(load.attributes["app.screen.name"], .string("DetailController"))
+    XCTAssertEqual(during.first { $0.name == "during-newer" }?.parentSpanId, load.spanId)
+    XCTAssertNil(finished.first { $0.name == "after-newer" }?.parentSpanId)
+  }
+
   func testResolverRenamesExcludesResolvesOnceAndFallsBack() throws {
     let harness = ScreenLoadTelemetryHarness()
     defer { finish(harness) }

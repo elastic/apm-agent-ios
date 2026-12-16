@@ -570,7 +570,7 @@ On iOS, EDOT iOS tracks view controllers whose views load after the agent starts
 - View controllers embedded as children of another view controller that is none of those containers.
 - View controllers that Apple frameworks provide, such as alerts and SwiftUI hosting controllers.
 
-When a tracked view controller's view loads, EDOT iOS starts an `elastic.app.screen.load` span that ends when the view controller first appears, so the load includes the transition animation. The duration measures load time, not time spent on the screen. An open load also ends when another load starts. Each time a screen appears, its name becomes current again without a new load.
+When a tracked view controller's view loads, EDOT iOS starts an `elastic.app.screen.load` span that ends when the view controller first appears, so the load includes the transition animation. The duration measures load time, not time spent on the screen. An open load also ends when another load starts or when its view controller is deallocated before appearing. Each time a screen appears, its name becomes current again without a new load.
 
 While a load is open, spans started without an explicit parent or an active span become children of the load, such as the URLSession requests that fetch the screen's data. To start a new trace during a load, call `setNoParent()` on the span builder.
 
