@@ -258,8 +258,10 @@ When enabled, this option restores the following legacy output:
   `state` set to `app`. CPU values use the previous percent-sum scale instead
   of the `process.cpu.utilization` ratio.
 - Crash log records use the `crash` event name instead of `app.crash`.
-- Build identity uses `service.build` instead of `app.build_id`, and
-  `telemetry.sdk.version` uses the previous `semver:` prefix.
+- Build identity uses `service.build` instead of `app.build_id`.
+- {applies_to}`edot_ios: ga 2.5.0` `telemetry.sdk.name` is `iOS` instead of
+  `opentelemetry`, and `telemetry.sdk.version` is `semver:` followed by the
+  EDOT iOS version instead of the OpenTelemetry Swift SDK version.
 
 The option changes only these compatibility names and the CPU value coupled to
 its metric name. It does not turn off other fixes or instrumentation.
@@ -553,6 +555,8 @@ The available upstream presets are:
 ## Resource attributes [resourceAttributeInjection]
 
 EDOT iOS detects app, device, operating system, process, and telemetry SDK resource attributes. It also reads custom resource attributes from `OTEL_RESOURCE_ATTRIBUTES`.
+
+{applies_to}`edot_ios: ga 2.5.0` The resource identifies EDOT iOS with `telemetry.distro.name` set to `elastic` and `telemetry.distro.version` set to the EDOT iOS version. The `telemetry.sdk.name`, `telemetry.sdk.language`, and `telemetry.sdk.version` attributes describe the OpenTelemetry Swift SDK that EDOT iOS is built on.
 
 {applies_to}`edot_ios: ga 2.1.0` By default, the resource includes
 `app.installation.id`, a random UUID created the first time the app opens and

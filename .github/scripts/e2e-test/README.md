@@ -17,8 +17,8 @@ The test:
    that the process exits.
 7. Relaunches the app normally and finds the persisted `app.crash` event in
    Elasticsearch.
-8. Verifies the service name, service version, and telemetry SDK name on each
-   base-signal document.
+8. Verifies the service name, service version, and `agent.name=iOS/swift` on
+   each base-signal document.
 9. Verifies that the crash event has non-empty `exception.type` and
    `exception.stacktrace` attributes.
 
