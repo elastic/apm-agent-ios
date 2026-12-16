@@ -35,6 +35,7 @@ final class SessionManagerTests: XCTestCase {
   }
 
   override func tearDown() {
+    SessionManager.instance.flushSessionStarts()
     SessionManager.instance.storageQueue.sync {}
     SessionManager.instance = original
     defaults.removePersistentDomain(forName: suite)
@@ -160,7 +161,7 @@ final class SessionManagerTests: XCTestCase {
     manager.startEvents(logger: logger)
     manager.startEvents(logger: logger)
     _ = manager.session()
-    manager.storageQueue.sync {}
+    manager.flushSessionStarts()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
     XCTAssertEqual(events.count, 3)
@@ -188,12 +189,12 @@ final class SessionManagerTests: XCTestCase {
     defer { _ = processor.shutdown() }
     restored.startEvents(logger: provider.loggerBuilder(instrumentationScopeName: "session-tests").build())
     _ = restored.session()
-    restored.storageQueue.sync {}
+    restored.flushSessionStarts()
     _ = processor.forceFlush()
     XCTAssertNil(logs.waitForExport(timeout: 0.05))
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
     let next = restored.snapshot()
-    restored.storageQueue.sync {}
+    restored.flushSessionStarts()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
     XCTAssertEqual(events.count, 1)
@@ -226,12 +227,12 @@ final class SessionManagerTests: XCTestCase {
     let provider = LoggerProviderBuilder().with(processors: [processor]).build()
     defer { _ = processor.shutdown() }
     manager.startEvents(logger: provider.loggerBuilder(instrumentationScopeName: "session-tests").build())
-    manager.storageQueue.sync {}
+    manager.flushSessionStarts()
     _ = processor.forceFlush()
     _ = logs.waitForExport()
     date.addTimeInterval(SessionManager.sessionTimeout + 1)
     DispatchQueue.concurrentPerform(iterations: 100) { _ in _ = manager.session() }
-    manager.storageQueue.sync {}
+    manager.flushSessionStarts()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
     XCTAssertEqual(events.count, 1)
@@ -248,7 +249,7 @@ final class SessionManagerTests: XCTestCase {
     defer { _ = processor.shutdown() }
     let logger = provider.loggerBuilder(instrumentationScopeName: "session-tests").build()
     manager.startEvents(logger: logger)
-    manager.storageQueue.sync {}
+    manager.flushSessionStarts()
     logger.logRecordBuilder().setEventName("app-event").emit()
     _ = processor.forceFlush()
     let events = try XCTUnwrap(logs.waitForExport())
@@ -257,13 +258,90 @@ final class SessionManagerTests: XCTestCase {
   }
 
   func testPublicFlushIncludesQueuedSessionStarts() throws {
+    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
+    try withPublicAgent(logs: logs) { manager in
+      manager.storageQueue.sync {}
+      ElasticApmAgent.flushLogRecords()
+      _ = try XCTUnwrap(logs.waitForExport())
+
+      let queueBlocked = expectation(description: "session event delivery held")
+      let releaseQueue = DispatchSemaphore(value: 0)
+      manager.eventQueue.async {
+        queueBlocked.fulfill()
+        releaseQueue.wait()
+      }
+      wait(for: [queueBlocked], timeout: 10)
+      date.addTimeInterval(SessionManager.sessionTimeout + 1)
+      OpenTelemetry.instance.loggerProvider.loggerBuilder(instrumentationScopeName: "public-flush-test")
+        .build().logRecordBuilder().setEventName("activity").emit()
+      let session = manager.snapshot(false)
+      let flushed = DispatchSemaphore(value: 0)
+      DispatchQueue.global().async {
+        ElasticApmAgent.flushLogRecords()
+        flushed.signal()
+      }
+      let earlyResult = flushed.wait(timeout: .now() + 0.1)
+      releaseQueue.signal()
+      if earlyResult == .timedOut {
+        XCTAssertEqual(flushed.wait(timeout: .now() + 10), .success)
+      }
+      XCTAssertEqual(earlyResult, .timedOut, "Flush returned before the session start reached the processor")
+      let events = try XCTUnwrap(logs.waitForExport())
+      XCTAssertEqual(events.count, 2)
+      XCTAssertEqual(Set(events.compactMap(\.eventName)), ["activity", "session.start"])
+      XCTAssertTrue(events.allSatisfy { $0.attributes["session.id"] == .string(session.id) })
+    }
+  }
+
+  func testMainThreadFlushDoesNotWaitForDefaultsObservers() throws {
+    XCTAssertTrue(Thread.isMainThread)
+    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
+    try withPublicAgent(logs: logs) { manager in
+      manager.storageQueue.sync {}
+      ElasticApmAgent.flushLogRecords()
+      _ = try XCTUnwrap(logs.waitForExport())
+      let observed = DispatchSemaphore(value: 0)
+      let observer = NotificationCenter.default.addObserver(
+        forName: UserDefaults.didChangeNotification, object: defaults, queue: .main
+      ) { _ in
+        XCTAssertTrue(Thread.isMainThread)
+        observed.signal()
+      }
+      defer { NotificationCenter.default.removeObserver(observer) }
+
+      // Main cannot deliver the observer until flush returns. Waiting for persistence
+      // here would leave its writer waiting for main, and main waiting for the writer.
+      date.addTimeInterval(SessionManager.sessionTimeout + 1)
+      let session = manager.snapshot()
+      let returned = DispatchSemaphore(value: 0)
+      let checked = expectation(description: "main-thread flush returns within its deadline")
+      DispatchQueue.global().async {
+        XCTAssertEqual(returned.wait(timeout: .now() + 10), .success,
+                       "Main-thread flush waited for defaults observers")
+        checked.fulfill()
+      }
+      ElasticApmAgent.flushLogRecords()
+      returned.signal()
+      let events = try XCTUnwrap(logs.waitForExport())
+      XCTAssertEqual(events.count, 1)
+      XCTAssertEqual(events[0].eventName, "session.start")
+      XCTAssertEqual(events[0].attributes["session.id"], .string(session.id))
+      let persisted = expectation(description: "defaults writes finish")
+      manager.storageQueue.async { persisted.fulfill() }
+      wait(for: [checked, persisted], timeout: 10)
+      XCTAssertEqual(observed.wait(timeout: .now()), .success)
+    }
+  }
+
+  private func withPublicAgent(
+    logs: WaitingLogRecordExporter, _ body: (SessionManager) throws -> Void
+  ) throws {
     let previousAgent = ElasticApmAgent.shared()
     let previousTracer = OpenTelemetry.instance.tracerProvider
     let previousLogger = OpenTelemetry.instance.loggerProvider
     let previousMeter = OpenTelemetry.instance.meterProvider
     let previousRecording = CentralConfig().config
     CentralConfig().config = nil
-    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
     let manager = SessionManager.instance
     let idleClock = NTPClockSynchronizer(transport: nil)
     var configuration = AgentConfigBuilder().withExportUrl(URL(string: "http://127.0.0.1:9")!).build()
@@ -293,36 +371,7 @@ final class SessionManagerTests: XCTestCase {
       OpenTelemetry.registerMeterProvider(meterProvider: previousMeter)
       CentralConfig().config = previousRecording
     }
-    manager.storageQueue.sync {}
-    ElasticApmAgent.flushLogRecords()
-    _ = try XCTUnwrap(logs.waitForExport())
-
-    let queueBlocked = expectation(description: "session event delivery held")
-    let releaseQueue = DispatchSemaphore(value: 0)
-    manager.storageQueue.async {
-      queueBlocked.fulfill()
-      releaseQueue.wait()
-    }
-    wait(for: [queueBlocked], timeout: 10)
-    date.addTimeInterval(SessionManager.sessionTimeout + 1)
-    OpenTelemetry.instance.loggerProvider.loggerBuilder(instrumentationScopeName: "public-flush-test")
-      .build().logRecordBuilder().setEventName("activity").emit()
-    let session = manager.snapshot(false)
-    let flushed = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async {
-      ElasticApmAgent.flushLogRecords()
-      flushed.signal()
-    }
-    let earlyResult = flushed.wait(timeout: .now() + 0.1)
-    releaseQueue.signal()
-    if earlyResult == .timedOut {
-      XCTAssertEqual(flushed.wait(timeout: .now() + 10), .success)
-    }
-    XCTAssertEqual(earlyResult, .timedOut, "Flush returned before the session start reached the processor")
-    let events = try XCTUnwrap(logs.waitForExport())
-    XCTAssertEqual(events.count, 2)
-    XCTAssertEqual(Set(events.compactMap(\.eventName)), ["activity", "session.start"])
-    XCTAssertTrue(events.allSatisfy { $0.attributes["session.id"] == .string(session.id) })
+    try body(manager)
   }
 
   func testRotatingLogRerollsRegisteredSamplerBeforeReturning() throws {

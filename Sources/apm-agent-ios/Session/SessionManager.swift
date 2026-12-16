@@ -55,10 +55,12 @@ public class SessionManager {
   private let lock = NSLock()
   // Persistence and notifications can invoke observers. They never hold the state lock.
   let storageQueue = DispatchQueue(label: "co.elastic.session.storage")
-  private let storageQueueKey = DispatchSpecificKey<Void>()
+  // Flushing starts must not wait for defaults observers on the storage queue.
+  let eventQueue = DispatchQueue(label: "co.elastic.session.events")
+  private let eventQueueKey = DispatchSpecificKey<Void>()
   private var current: Session
   private var lastUpdated: Date
-  // Accessed only on storageQueue, including startup before a logger exists.
+  // Accessed only on eventQueue, including startup before a logger exists.
   private struct SessionStart {
     let session: Session
     let timestamp: Date
@@ -74,7 +76,7 @@ public class SessionManager {
     defaults = userDefaults
     self.now = now
     self.clock = clock
-    storageQueue.setSpecific(key: storageQueueKey, value: ())
+    eventQueue.setSpecific(key: eventQueueKey, value: ())
     let id = userDefaults.string(forKey: Self.sessionIdKey)
       .flatMap(UUID.init(uuidString:))?.uuidString
     current = Session(
@@ -162,7 +164,7 @@ public class SessionManager {
   }
 
   func startEvents(logger: OpenTelemetryApi.Logger) {
-    storageQueue.async { [self] in
+    eventQueue.async { [self] in
       eventLogger = logger
       let starts = pendingStarts
       pendingStarts.removeAll()
@@ -174,8 +176,8 @@ public class SessionManager {
 
   func flushSessionStarts() {
     // Filters may flush reentrantly while this queue is already emitting a start.
-    guard DispatchQueue.getSpecific(key: storageQueueKey) == nil else { return }
-    storageQueue.sync {}
+    guard DispatchQueue.getSpecific(key: eventQueueKey) == nil else { return }
+    eventQueue.sync {}
   }
 
   private func emitStart(_ start: SessionStart) {
@@ -196,6 +198,6 @@ public class SessionManager {
       name: .elasticSessionManagerDidRefreshSession, object: self,
       userInfo: ["id": UUID(uuidString: session.id)!, "lastUpdated": date])
     let start = SessionStart(session: session, timestamp: timestamp)
-    storageQueue.async { [self] in emitStart(start) }
+    eventQueue.async { [self] in emitStart(start) }
   }
 }
