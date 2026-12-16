@@ -606,38 +606,21 @@ Use names that stay the same across languages and content, such as `OrderDetail`
 
 #### Report screens from your application [report-screens-from-your-application]
 
-Use the running agent's `screenRecorder` to report screens from your own code, such as SwiftUI views. You can call it from any thread:
-
-- `setCurrentScreen(_:)` makes a name the current screen.
-- `startScreenLoad(_:)` makes a name current and starts a load. Call `end()` on the returned handle when the screen has appeared, so later unrelated spans don't become children of the load. Later `end()` calls have no effect.
+You can call the running agent's `screenRecorder` from any thread. In SwiftUI, use `.onAppear` to set the current screen when a view appears:
 
 ```swift
-import ElasticApm
-
-let recorder = ElasticApmAgent.shared()?.screenRecorder
-recorder?.setCurrentScreen("Cart")
-
-let load = recorder?.startScreenLoad("Checkout")
-// When the Checkout screen has appeared:
-load?.end()
+.onAppear {
+  ElasticApmAgent.shared()?.screenRecorder.setCurrentScreen("Cart")
+}
 ```
 
-For SwiftUI, set the current screen when a view appears:
+To measure load time, call `startScreenLoad(_:)` when loading begins. This also sets the current screen. Call `end()` when the screen appears so unrelated spans don't become children of the load. Later `end()` calls have no effect.
 
 ```swift
-import ElasticApm
-import SwiftUI
+let load = ElasticApmAgent.shared()?.screenRecorder.startScreenLoad("Checkout")
 
-struct CartView: View {
-  var body: some View {
-    List {
-      Text("Elastic mug")
-    }
-    .onAppear {
-      ElasticApmAgent.shared()?.screenRecorder.setCurrentScreen("Cart")
-    }
-  }
-}
+// When the Checkout screen has appeared:
+load?.end()
 ```
 
 The current screen is a single process-wide name, and the most recent call from EDOT iOS or your application sets it. When a tracked view controller appears, its name replaces a name you set. If your own view controllers host SwiftUI screens, exclude them with the [resolver](#rename-or-exclude-view-controllers). To report every screen yourself, turn off view controller detection:
