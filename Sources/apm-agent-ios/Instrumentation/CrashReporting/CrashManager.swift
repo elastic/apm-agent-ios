@@ -71,6 +71,35 @@ struct CrashManager {
 
     }
   }
+  func emitCrash(
+    type: String,
+    message: String?,
+    stacktrace: String,
+    observedTimestamp: Date,
+    configuration: CrashManagerConfiguration
+  ) {
+    var attributes: [String: AttributeValue] = [
+      SemanticConventions.Exception.type.rawValue: .string(type),
+      SemanticConventions.Exception.stacktrace.rawValue: .string(stacktrace)
+    ]
+    if let message {
+      attributes[SemanticConventions.Exception.message.rawValue] = .string(message)
+    }
+    if let session = configuration.sessionId {
+      attributes[SemanticConventions.Session.id.rawValue] = .string(session)
+    }
+    if let network = configuration.networkStatus {
+      attributes[SemanticConventions.Network.connectionType.rawValue] = .string(network)
+    }
+    if let screen = configuration.screenName {
+      attributes["app.screen.name"] = .string(screen)
+    }
+    loggerProvider.loggerBuilder(instrumentationScopeName: Self.instrumentationName)
+      .setInstrumentationVersion(Self.crashManagerVersion).build()
+      .logRecordBuilder().setEventName(eventName).setSeverity(.fatal)
+      .setObservedTimestamp(observedTimestamp).setAttributes(attributes).emit()
+  }
+
   public func initializeCrashReporter(configuration: CrashManagerConfiguration) {
     // It is strongly recommended that local symbolication only be enabled for non-release builds.
     // Use [] for release versions.
@@ -90,10 +119,6 @@ struct CrashManager {
     if let pendingReport {
       do {
         let data = try pendingReport.get()
-        let logger = loggerProvider.loggerBuilder(instrumentationScopeName: Self.instrumentationName)
-          .setInstrumentationVersion(Self.crashManagerVersion)
-          .build()
-
         // Retrieving crash reporter data.
         let report = try PLCrashReport(data: data)
 
@@ -102,36 +127,12 @@ struct CrashManager {
           for: report, with: PLCrashReportTextFormatiOS) {
           let excerpt = CrashReportExcerpt.compose(text)
           os_log("%@", log: self.logger, type: .debug, excerpt)
-          // notes : branching code needed for signal vs mach vs nsexception for event generation
-          //
-          var attributes = [
-            SemanticConventions.Exception.type.rawValue: AttributeValue
-              .string(report.signalInfo.name),
-            SemanticConventions.Exception.stacktrace.rawValue: AttributeValue.string(excerpt)
-          ]
-
-          if let lastSessionId = configuration.sessionId {
-            attributes[SemanticConventions.Session.id.rawValue] = AttributeValue
-              .string(lastSessionId)
-          }
-
-          if let lastNetworkStatus = configuration.networkStatus {
-            attributes[SemanticConventions.Network.connectionType.rawValue] = AttributeValue
-              .string(lastNetworkStatus)
-          }
-
-          if let code = report.signalInfo.code {
-            attributes[SemanticConventions.Exception.message.rawValue] = AttributeValue
-              .string(
-              "\(code) at \(report.signalInfo.address)")
-          }
-
-            logger.logRecordBuilder()
-                .setEventName(eventName)
-                .setSeverity(.fatal)
-                .setObservedTimestamp(report.systemInfo.timestamp)
-                .setAttributes(attributes)
-                .emit()
+          emitCrash(
+            type: report.signalInfo.name,
+            message: report.signalInfo.code.map { "\($0) at \(report.signalInfo.address)" },
+            stacktrace: excerpt,
+            observedTimestamp: report.systemInfo.timestamp,
+            configuration: configuration)
 
         } else {
           os_log("CrashReporter: can't convert report to text", log: self.logger, type: .error)

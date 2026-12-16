@@ -494,13 +494,18 @@ Turns [crash reporting](automatic-instrumentation.md#crash-reporting) on or off.
 
 Turns [URLSession instrumentation](automatic-instrumentation.md#urlsession-instrumentation) on or off.
 
-#### `withViewControllerInstrumentation(_:)` [withViewControllerInstrumentation]
+#### `withScreenTrackingStrategy(_:)` [withScreenTrackingStrategy]
+
+```{applies_to}
+product:
+  edot_ios: ga 2.4.0
+```
 
 | Type | Default |
 | --- | --- |
-| `Bool` | `true` |
+| `ScreenTrackingStrategy?` | `ViewControllerScreenTrackingStrategy()` on iOS, `nil` on other platforms |
 
-Turns [SwiftUI and UIViewController instrumentation](automatic-instrumentation.md#view-instrumentation) on or off.
+Sets how EDOT iOS detects [screens](automatic-instrumentation.md#screen-tracking). Pass `nil` to turn off automatic detection. The [screen recorder](automatic-instrumentation.md#report-screens-from-your-application) keeps working.
 
 #### `withAppMetricInstrumentation(_:)` [withAppMetricInstrumentation]
 

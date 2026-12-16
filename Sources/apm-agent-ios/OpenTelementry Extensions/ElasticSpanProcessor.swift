@@ -55,7 +55,7 @@ public struct ElasticSpanProcessor: SpanProcessor {
       spanExporter: spanExporter, scheduleDelay: scheduleDelay, exportTimeout: exportTimeout,
       maxQueueSize: maxQueueSize, maxExportBatchSize: maxExportBatchSize,
       willExportCallback: willExportCallback)
-    isStartRequired = processor.isStartRequired
+    isStartRequired = true
     isEndRequired = processor.isEndRequired
     self.filters = agentConfiguration.spanFilters
     self.attributeInterceptor = agentConfiguration.spanAttributeInterceptor
@@ -77,6 +77,9 @@ public struct ElasticSpanProcessor: SpanProcessor {
   ) {
 
     span.setAttributes(attributeInterceptor.intercept(span.getAttributes()))
+    if let screen = DefaultScreenRecorder.shared.currentScreen {
+      span.setAttribute(key: "app.screen.name", value: .string(screen))
+    }
 
     #if os(iOS) && !targetEnvironment(macCatalyst)
     if span.isHttpSpan(), let networkStatusInjector = Self.netstatInjector {

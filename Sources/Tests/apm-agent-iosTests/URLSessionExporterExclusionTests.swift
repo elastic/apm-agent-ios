@@ -28,6 +28,34 @@
   @testable import ElasticApm
 
   final class URLSessionExporterExclusionTests: XCTestCase {
+    func testApplicationRequestDuringScreenLoadIsItsChild() throws {
+      let server = LoopbackHTTPTestServer()
+      try server.start()
+      defer { server.stop() }
+      let harness = URLSessionExclusionHarness(exportURL: server.baseURL.appendingPathComponent("otlp"))
+      defer {
+        DefaultScreenRecorder.shared.beginRun()
+        harness.shutDown()
+      }
+      let load = DefaultScreenRecorder.shared.startScreenLoad("Cart")
+      let finished = expectation(description: "screen request")
+      URLSession.shared.dataTask(with: server.baseURL.appendingPathComponent("application")) {
+        _, _, error in
+        XCTAssertNil(error)
+        finished.fulfill()
+      }.resume()
+      wait(for: [finished], timeout: 10)
+      let requests = try XCTUnwrap(harness.waitForInstrumentedSpans())
+      load.end()
+      testTracerProvider?.forceFlush()
+      let loads = try XCTUnwrap(harness.waitForInstrumentedSpans())
+      let exportedLoad = try XCTUnwrap(loads.first { $0.name == "elastic.app.screen.load" })
+      let request = try XCTUnwrap(requests.first { $0.kind == .client && $0.targets(server: server) })
+      XCTAssertEqual(request.parentSpanId, exportedLoad.spanId)
+      XCTAssertEqual(request.traceId, exportedLoad.traceId)
+      XCTAssertEqual(request.attributes["app.screen.name"], .string("Cart"))
+    }
+
     func testLegacyPollIsExcludedAndDefaultConfigurationDoesNotPoll() throws {
       let enabledServer = LoopbackHTTPTestServer()
       let defaultServer = LoopbackHTTPTestServer()
@@ -80,7 +108,7 @@
         }.resume()
         wait(for: [applicationRequest], timeout: 10)
 
-        let provider = try XCTUnwrap(OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)
+        let provider = try XCTUnwrap(testTracerProvider)
         provider.forceFlush()
         let spans = try XCTUnwrap(harness.waitForInstrumentedSpans())
         let pollSpans = spans.filter {
@@ -238,7 +266,7 @@
           .build(),
         instrumentationConfig: InstrumentationConfigBuilder()
           .withLifecycleEvents(false)
-          .withViewControllerInstrumentation(false)
+          .withScreenTrackingStrategy(nil)
           .withSystemMetrics(false)
           .build(),
         endpointRegistry: endpointRegistry)
@@ -260,7 +288,7 @@
         instrumentationName: "URLSessionExporterExclusionTests")
       tracer.spanBuilder(spanName: "export-seed").startSpan().end()
       let provider = try XCTUnwrap(
-        OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)
+        testTracerProvider)
       provider.forceFlush()
       return try XCTUnwrap(spanExporter.waitForExport()?.first)
     }
@@ -270,7 +298,7 @@
     }
 
     func shutDown() {
-      if let tracerProvider = OpenTelemetry.instance.tracerProvider as? TracerProviderSdk {
+      if let tracerProvider = testTracerProvider {
         tracerProvider.shutdown()
       }
       if let meterProvider = OpenTelemetry.instance.meterProvider as? MeterProviderSdk {

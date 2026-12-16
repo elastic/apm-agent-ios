@@ -6,3 +6,5 @@ API breakage: constructor RemoteConfigStatusAppender.init(config:) has parameter
 API breakage: constructor SequenceNumberAppender.init(sequenceNumber:) has parameter 0 type change from any ElasticApm.Supplier<Swift.UInt64> to some ElasticApm.Supplier<Swift.UInt64>
 API breakage: func OpampHttpRequestService.start(callback:request:) has parameter 1 type change from any ElasticApm.Supplier<ElasticApm.OpampRequest> to some ElasticApm.Supplier<ElasticApm.OpampRequest>
 API breakage: func RequestService.start(callback:request:) has parameter 1 type change from any ElasticApm.Supplier<ElasticApm.OpampRequest> to some ElasticApm.Supplier<ElasticApm.OpampRequest>
+API breakage: func InstrumentationConfigBuilder.withViewControllerInstrumentation(_:) has been removed
+API breakage: var InstrumentationConfiguration.enableViewControllerInstrumentation has been removed

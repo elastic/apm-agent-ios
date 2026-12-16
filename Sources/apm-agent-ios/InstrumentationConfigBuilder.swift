@@ -18,7 +18,7 @@ import PersistenceExporter
 public class InstrumentationConfigBuilder {
   var enableCrashReporting: Bool?
   var enableURLSessionInstrumentation: Bool?
-  var enableViewControllerInstrumentation: Bool?
+  var screenTrackingStrategy = InstrumentationConfiguration().screenTrackingStrategy
   var enableAppMetricInstrumentation: Bool?
   var enableSystemMetrics: Bool?
   var enableLifecycleEvents: Bool?
@@ -36,8 +36,8 @@ public class InstrumentationConfigBuilder {
     return self
   }
 
-  public func withViewControllerInstrumentation(_ enable: Bool) -> Self {
-    enableViewControllerInstrumentation = enable
+  public func withScreenTrackingStrategy(_ strategy: ScreenTrackingStrategy?) -> Self {
+    screenTrackingStrategy = strategy
     return self
   }
 
@@ -72,9 +72,7 @@ public class InstrumentationConfigBuilder {
       config.enableURLSessionInstrumentation = enableURLSessionInstrumentation
     }
 
-    if let enableViewControllerInstrumentation {
-      config.enableViewControllerInstrumentation = enableViewControllerInstrumentation
-    }
+    config.screenTrackingStrategy = screenTrackingStrategy
 
     if let enableAppMetricInstrumentation {
       config.enableAppMetricInstrumentation = enableAppMetricInstrumentation

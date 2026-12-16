@@ -65,7 +65,7 @@ final class OpenTelemetryInitializerTests: XCTestCase {
       }
       defer {
         _ = initializer.logRecordProcessor?.shutdown()
-        (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.shutdown()
+        (testTracerProvider)?.shutdown()
         _ = (OpenTelemetry.instance.meterProvider as? MeterProviderSdk)?.shutdown()
       }
 
@@ -130,7 +130,7 @@ final class OpenTelemetryInitializerTests: XCTestCase {
       exporter.release()
       XCTAssertEqual(flushes.wait(timeout: .now() + 10), .success)
       _ = initializer.logRecordProcessor?.shutdown()
-      (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.shutdown()
+      (testTracerProvider)?.shutdown()
       _ = (OpenTelemetry.instance.meterProvider as? MeterProviderSdk)?.shutdown()
       XCTAssertNoThrow(try group.syncShutdownGracefully())
     }

@@ -62,12 +62,12 @@
             .build(),
           instrumentationConfig: InstrumentationConfigBuilder()
             .withLifecycleEvents(false)
-            .withViewControllerInstrumentation(false)
+            .withScreenTrackingStrategy(nil)
             .withSystemMetrics(false)
             .build(),
           endpointRegistry: SDKEndpointRegistry()))
       let tracerProvider = try XCTUnwrap(
-        OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)
+        testTracerProvider)
       let loggerProvider = try XCTUnwrap(
         OpenTelemetry.instance.loggerProvider as? LoggerProviderSdk)
       defer { tracerProvider.shutdown() }

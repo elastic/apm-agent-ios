@@ -1,42 +1,30 @@
-# View Controller Instrumentation
+# Screen tracking internals
 
-This instrumentation create a span on `viewWillAppear`/`viewDidLoad` and ends on `ViewDidAppear`.
-If multiple view controllers are loaded simultaneously, the trace will begin with the first view controller loading and end when that view controller calls `viewDidAppear`. 
+`DefaultScreenRecorder` owns the process-wide screen and open load. It changes
+only memory under its state lock; span creation and ending run outside the lock
+because they can invoke application interceptors and filters. Screen changes
+schedule coalesced writes on a serial persistence queue outside watchOS.
+Startup consumes and clears the preceding process's saved screen before
+providers and strategies start. Crash emission uses that snapshot rather than
+the live screen.
 
-### Span Naming
+`ScreenTrackingTracerProvider` wraps the configured OpenTelemetry provider.
+Its builders select an open load as the fallback parent before sampling,
+without replacing an explicit parent, active span, or explicit root request.
+The span and log processors own `app.screen.name` attributes.
 
-**For standard UIKit:**
+On iOS, `ViewControllerScreenTrackingStrategy` installs `viewDidLoad` and
+`viewDidAppear` hooks once. Each active strategy keeps weak view-controller
+keys and resolves each controller once at load time. A destination starts an
+`elastic.app.screen.load` span; its first appearance ends its own handle.
+Every subsequent appearance makes that destination current. A new load also
+ends the preceding open load through the recorder.
 
-View controllers the span naming priority is as followed :
+The default resolver excludes the four UIKit container types, children of
+ordinary view controllers, and classes defined in Apple system frameworks.
+Resolver calls and strategy state stay on the main thread. The core recorder,
+load handles, and custom strategies also work on the other supported platforms.
 
-`viewController.accessibilityLabel` -> `viewController.navigationItem.title` -> `type(of:viewController)`
-
-The automatically generated names will be suffixed with ` - view appearing`
-
-**For SwiftUI:**
-Due to constraints of the SwiftUI framework, it's not possible to access accessibility items from the instrumentation.
-Default naming for SwiftUI elements will only consist of `type(of:viewController)` appended with `- view appearing`
-
-A convenience method is provided to allow for dynamic renaming of the span while a view is being loaded: 
-
-```
-@available(iOS 13.0, *)
-public extension View {
-    func reportName(_ name: String) -> Self {
-        OpenTelemetry.instance.contextProvider.activeSpan?.name = name
-        return self
-    }
-}
-```
-
-Apply this extension to a view in the targeted `SwiftUI.View`'s `body` attribute: 
-```
-struct MainView : View {
-    var body : some View {
-        View {
-        }.onAppear(perform: { _ = reportName("My Main View - view appearing")})
-    }
-}
-```
-
-The default suffix, ` - view appearing` will not be automatically applied when using the `reportName` API.
+The instrumentation configuration selects the strategy. Passing `nil` leaves
+manual recording available. UIKit detection stays in the built-in strategy;
+manual callers can report destinations that UIKit callbacks cannot identify.

@@ -22,6 +22,66 @@
   @testable import ElasticApm
 
   final class CrashManagerTests: XCTestCase {
+    func testCrashEmissionUsesSavedScreenAndClearsItBetweenRuns() throws {
+      let previousResource = UserDefaults.standard.data(forKey: CrashManager.lastResourceDefaultsKey)
+      defer { UserDefaults.standard.set(previousResource, forKey: CrashManager.lastResourceDefaultsKey) }
+      for legacy in [false, true] {
+        let suite = "screen-crash-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previousRun = DefaultScreenRecorder(defaults: defaults)
+        XCTAssertNil(previousRun.beginRun())
+        previousRun.setCurrentScreen("Cart")
+        waitForSavedScreen("Cart", defaults: defaults)
+
+        let nextRun = DefaultScreenRecorder(defaults: defaults)
+        let crash = CrashManagerConfiguration()
+        crash.screenName = nextRun.beginRun()
+        XCTAssertNil(defaults.string(forKey: DefaultScreenRecorder.savedScreenKey))
+        nextRun.setCurrentScreen("Launch")
+        waitForSavedScreen("Launch", defaults: defaults)
+        let exporter = WaitingLogRecordExporter(numberToWaitFor: 1)
+        let manager = CrashManager(resource: Resource(), logExporter: exporter, useLegacyAttributeNames: legacy)
+        manager.emitCrash(
+          type: "SIGABRT", message: "signal", stacktrace: "crashed thread",
+          observedTimestamp: Date(), configuration: crash)
+        let record = try XCTUnwrap(exporter.waitForExport()?.first)
+        XCTAssertEqual(record.attributes["app.screen.name"], .string("Cart"))
+        XCTAssertEqual(record.eventName, legacy ? "crash" : "app.crash")
+
+        let noScreenRun = DefaultScreenRecorder(defaults: defaults)
+        XCTAssertEqual(noScreenRun.beginRun(), "Launch")
+        let afterNoScreenRun = DefaultScreenRecorder(defaults: defaults)
+        let noScreenCrash = CrashManagerConfiguration()
+        noScreenCrash.screenName = afterNoScreenRun.beginRun()
+        manager.emitCrash(
+          type: "SIGABRT", message: nil, stacktrace: "crashed thread",
+          observedTimestamp: Date(), configuration: noScreenCrash)
+        let noScreenRecord = try XCTUnwrap(exporter.waitForExport()?.first)
+        XCTAssertNil(noScreenRecord.attributes["app.screen.name"])
+      }
+    }
+
+    func testStartingALoadAlsoSavesItsScreen() throws {
+      let suite = "screen-load-save-\(UUID().uuidString)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let recorder = DefaultScreenRecorder(defaults: defaults)
+      recorder.beginRun()
+      let load = recorder.startScreenLoad("Cart")
+      load.end()
+      waitForSavedScreen("Cart", defaults: defaults)
+      let relaunched = DefaultScreenRecorder(defaults: defaults)
+      XCTAssertEqual(relaunched.beginRun(), "Cart")
+    }
+
+    private func waitForSavedScreen(_ name: String, defaults: UserDefaults) {
+      let saved = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in defaults.string(forKey: DefaultScreenRecorder.savedScreenKey) == name },
+        object: nil)
+      wait(for: [saved], timeout: 5)
+    }
+
     func testCrashFiltersDropRejectedRecordsAndKeepAcceptedRecords() throws {
       let exporter = WaitingLogRecordExporter(numberToWaitFor: 1)
       let configuration = AgentConfigBuilder()
