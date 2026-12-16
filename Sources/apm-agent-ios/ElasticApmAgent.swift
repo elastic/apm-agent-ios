@@ -147,6 +147,7 @@ public class ElasticApmAgent {
         resource: resource,
         logExporter: crashLogExporter,
         useLegacyAttributeNames: configuration.useLegacyAttributeNames,
+        attributeInterceptor: configuration.logRecordAttributeInterceptor,
         logFilters: configuration.logFilters)
     } else {
       crashManager = nil

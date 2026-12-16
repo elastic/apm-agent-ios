@@ -31,13 +31,16 @@ struct CrashManager {
   let eventName: String
   let lastResource: Resource
   let loggerProvider: LoggerProvider
+  private let attributeInterceptor: AnyInterceptor<[String: AttributeValue]>
   private let logger = OSLog(subsystem: "co.elastic.crash-reporter", category: "instrumentation")
   init(
     resource: Resource,
     logExporter: LogRecordExporter,
     useLegacyAttributeNames: Bool = false,
+    attributeInterceptor: AnyInterceptor<[String: AttributeValue]> = AnyInterceptor(NoopInterceptor()),
     logFilters: [SignalFilter<ReadableLogRecord>] = []
   ) {
+    self.attributeInterceptor = attributeInterceptor
     eventName = Self.eventName(useLegacyAttributeNames: useLegacyAttributeNames)
     // if something went wrong with the lastResource in the user defaults, fallback of the current resource data.
     var tempResource = resource
@@ -97,7 +100,8 @@ struct CrashManager {
     loggerProvider.loggerBuilder(instrumentationScopeName: Self.instrumentationName)
       .setInstrumentationVersion(Self.crashManagerVersion).build()
       .logRecordBuilder().setEventName(eventName).setSeverity(.fatal)
-      .setObservedTimestamp(observedTimestamp).setAttributes(attributes).emit()
+      .setObservedTimestamp(observedTimestamp)
+      .setAttributes(attributeInterceptor.intercept(attributes)).emit()
   }
 
   public func initializeCrashReporter(configuration: CrashManagerConfiguration) {

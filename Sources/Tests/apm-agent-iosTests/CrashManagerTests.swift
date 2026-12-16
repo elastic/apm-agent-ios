@@ -62,6 +62,38 @@
       }
     }
 
+    func testCrashScreenCanBeReplacedOrRemovedBeforeFilteringAndExport() throws {
+      let previousResource = UserDefaults.standard.data(forKey: CrashManager.lastResourceDefaultsKey)
+      defer { UserDefaults.standard.set(previousResource, forKey: CrashManager.lastResourceDefaultsKey) }
+      let crash = CrashManagerConfiguration()
+      crash.screenName = "Checkout"
+      crash.sessionId = "previous-session"
+
+      for replacement: AttributeValue? in [.string("Shop"), nil] {
+        let configuration = AgentConfigBuilder()
+          .addLogRecordAttributeInterceptor(ClosureInterceptor<[String: AttributeValue]> { attributes in
+            var result = attributes
+            XCTAssertEqual(attributes["app.screen.name"], .string("Checkout"))
+            result["app.screen.name"] = replacement
+            return result
+          })
+          .addLogFilter { $0.attributes["app.screen.name"] == replacement }
+          .build()
+        let exporter = WaitingLogRecordExporter(numberToWaitFor: 1)
+        let manager = CrashManager(
+          resource: Resource(), logExporter: exporter,
+          attributeInterceptor: configuration.logRecordAttributeInterceptor,
+          logFilters: configuration.logFilters)
+        manager.emitCrash(
+          type: "SIGABRT", message: nil, stacktrace: "crashed thread",
+          observedTimestamp: Date(), configuration: crash)
+
+        let record = try XCTUnwrap(exporter.waitForExport()?.first)
+        XCTAssertEqual(record.attributes["app.screen.name"], replacement)
+        XCTAssertEqual(record.attributes["session.id"], .string("previous-session"))
+      }
+    }
+
     func testStartingALoadAlsoSavesItsScreen() throws {
       let suite = "screen-load-save-\(UUID().uuidString)"
       let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
