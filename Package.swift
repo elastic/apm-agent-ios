@@ -18,6 +18,7 @@ let package = Package(
     .library(name: "CPUSampler", type: .static, targets: ["CPUSampler"])
   ],
   dependencies: [
+    .package(url: "https://github.com/apple/swift-atomics.git", from: "1.0.0"),
     .package(url: "https://github.com/ashleymills/Reachability.swift", from: "5.2.4"),
     .package(
       url: "https://github.com/open-telemetry/opentelemetry-swift", from: "2.5.2"),
@@ -45,6 +46,7 @@ let package = Package(
     .target(
       name: "ElasticApm",
       dependencies: [
+        .product(name: "Atomics", package: "swift-atomics"),
         .product(name: "OpenTelemetryProtocolExporter", package: "opentelemetry-swift"),
         .product(name: "OpenTelemetryProtocolExporterHTTP", package: "opentelemetry-swift"),
         .product(name: "PersistenceExporter", package: "opentelemetry-swift"),

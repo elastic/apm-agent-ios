@@ -1,8 +1,10 @@
 # Screen tracking internals
 
-`DefaultScreenRecorder` owns the process-wide screen and open load. It changes
-only memory under its state lock; span creation and ending run outside the lock
-because they can invoke application interceptors and filters. Screen changes
+`DefaultScreenRecorder` owns the process-wide screen and open load through
+atomic references. Signal creation reads those references and a load handle's
+active context without acquiring a lock. Writers serialize state changes;
+span creation and ending run outside that serialization because they can
+invoke application interceptors and filters. Screen changes
 schedule coalesced writes on a serial persistence queue outside watchOS.
 Startup consumes and clears the preceding process's saved screen before
 providers and strategies start. Crash emission uses that snapshot rather than

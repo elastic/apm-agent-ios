@@ -22,6 +22,105 @@ import XCTest
 @testable import ElasticApm
 
 final class ScreenTrackingTests: XCTestCase {
+  func testInterceptorsReplaceScreenOnSpansLogsAndLoads() throws {
+    try assertScreenInterception(removing: false)
+  }
+
+  func testInterceptorsRemoveScreenFromSpansLogsAndLoads() throws {
+    try assertScreenInterception(removing: true)
+  }
+
+  private func assertScreenInterception(removing: Bool) throws {
+    let interceptor = ClosureInterceptor<[String: AttributeValue]> { attributes in
+      var result = attributes
+      if let screen = attributes["app.screen.name"] {
+        result["app.screen.name"] = removing ? nil : .string("sanitized-\(screen.description)")
+      }
+      return result
+    }
+    let configuration = AgentConfigBuilder()
+      .withExportUrl(URL(string: "https://unused.invalid")!)
+      .addSpanAttributeInterceptor(interceptor)
+      .addLogRecordAttributeInterceptor(interceptor)
+      .build()
+    let harness = ScreenLoadTelemetryHarness(configuration: configuration)
+    defer { harness.shutdown() }
+    let recorder = DefaultScreenRecorder.shared
+    recorder.setCurrentScreen("Cart")
+    harness.tracer.spanBuilder(spanName: "global").startSpan().end()
+    harness.tracer.spanBuilder(spanName: "explicit")
+      .setAttribute(key: "app.screen.name", value: "Own").startSpan().end()
+    let logger = OpenTelemetry.instance.loggerProvider.loggerBuilder(instrumentationScopeName: "screen-test").build()
+    logger.logRecordBuilder().setEventName("global").emit()
+    logger.logRecordBuilder().setEventName("explicit")
+      .setAttributes(["app.screen.name": .string("Own")]).emit()
+    let load = recorder.startScreenLoad("Checkout")
+    load.end()
+    let expected = ["global": "Cart", "explicit": "Own", "elastic.app.screen.load": "Checkout"]
+    let spans = try harness.spans()
+    let logs = try harness.logs()
+    XCTAssertEqual(spans.count, 3)
+    XCTAssertEqual(logs.count, 2)
+    for span in spans {
+      let name = try XCTUnwrap(expected[span.name])
+      XCTAssertEqual(span.attributes["app.screen.name"], removing ? nil : .string("sanitized-\(name)"))
+    }
+    for log in logs {
+      let name = try XCTUnwrap(expected[log.eventName ?? ""])
+      XCTAssertEqual(log.attributes["app.screen.name"], removing ? nil : .string("sanitized-\(name)"))
+    }
+  }
+
+  func testExplicitRecordScreenSurvivesDefaultStamping() throws {
+    let harness = ScreenLoadTelemetryHarness()
+    defer { harness.shutdown() }
+    DefaultScreenRecorder.shared.setCurrentScreen("Cart")
+    harness.tracer.spanBuilder(spanName: "explicit")
+      .setAttribute(key: "app.screen.name", value: "Own").startSpan().end()
+    let logger = OpenTelemetry.instance.loggerProvider.loggerBuilder(instrumentationScopeName: "screen-test").build()
+    logger.logRecordBuilder().setEventName("explicit")
+      .setAttributes(["app.screen.name": .string("Own")]).emit()
+    XCTAssertEqual(try harness.spans().first?.attributes["app.screen.name"], .string("Own"))
+    XCTAssertEqual(try harness.logs().first?.attributes["app.screen.name"], .string("Own"))
+  }
+
+  func testConcurrentReadersWritersAndLoadEndingsPreserveExportedTelemetry() throws {
+    let harness = ScreenLoadTelemetryHarness()
+    defer { harness.shutdown() }
+    let recorder = DefaultScreenRecorder.shared
+    let logger = OpenTelemetry.instance.loggerProvider.loggerBuilder(instrumentationScopeName: "screen-test").build()
+    let iterations = 40
+    DispatchQueue.concurrentPerform(iterations: iterations) { index in
+      let name = "Screen-\(index)"
+      let load = recorder.startScreenLoad(name)
+      recorder.setCurrentScreen(name)
+      harness.tracer.spanBuilder(spanName: "work-\(index)").startSpan().end()
+      logger.logRecordBuilder().setEventName("work-\(index)").emit()
+      load.end()
+      load.end()
+    }
+    harness.tracer.spanBuilder(spanName: "after").startSpan().end()
+    let spans = try harness.spans()
+    let logs = try harness.logs()
+    let loads = spans.filter { $0.name == "elastic.app.screen.load" }
+    let allowedNames = Set((0..<iterations).map { "Screen-\($0)" })
+    XCTAssertEqual(loads.count, iterations)
+    XCTAssertEqual(Set(loads.compactMap { $0.attributes["app.screen.name"]?.description }), allowedNames)
+    XCTAssertEqual(spans.count, iterations * 2 + 1)
+    XCTAssertEqual(logs.count, iterations)
+    for span in spans {
+      XCTAssertTrue(allowedNames.contains(try XCTUnwrap(span.attributes["app.screen.name"]?.description)))
+      if let parent = span.parentSpanId {
+        let load = try XCTUnwrap(loads.first { $0.spanId == parent })
+        XCTAssertEqual(span.traceId, load.traceId)
+      }
+    }
+    for log in logs {
+      XCTAssertTrue(allowedNames.contains(try XCTUnwrap(log.attributes["app.screen.name"]?.description)))
+    }
+    XCTAssertNil(spans.first { $0.name == "after" }?.parentSpanId)
+  }
+
   func testLoadsEndOnceAndOnlyTheirOwnHandleEndsThem() throws {
     let harness = ScreenLoadTelemetryHarness()
     defer { harness.shutdown() }
@@ -161,9 +260,9 @@ final class ScreenLoadTelemetryHarness {
   let previousMeter = OpenTelemetry.instance.meterProvider
   var tracer: Tracer { OpenTelemetry.instance.tracerProvider.get(instrumentationName: "screen-test") }
 
-  init() {
+  init(configuration: AgentConfiguration? = nil) {
     DefaultScreenRecorder.shared.beginRun()
-    let configuration = AgentConfigBuilder()
+    let configuration = configuration ?? AgentConfigBuilder()
       .withExportUrl(URL(string: "https://unused.invalid")!).build()
     let manager = AgentConfigManager(
       resource: Resource(), config: configuration,
@@ -178,6 +277,11 @@ final class ScreenLoadTelemetryHarness {
   func spans() throws -> [SpanData] {
     testTracerProvider?.forceFlush()
     return try XCTUnwrap(exporter.waitForExport())
+  }
+
+  func logs() throws -> [ReadableLogRecord] {
+    initializer.flushLogRecords()
+    return try XCTUnwrap(logExporter.waitForExport())
   }
 
   func shutdown() {

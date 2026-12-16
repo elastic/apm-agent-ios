@@ -76,10 +76,16 @@ public struct ElasticSpanProcessor: SpanProcessor {
     parentContext: OpenTelemetryApi.SpanContext?, span: OpenTelemetrySdk.ReadableSpan
   ) {
 
-    span.setAttributes(attributeInterceptor.intercept(span.getAttributes()))
-    if let screen = DefaultScreenRecorder.shared.currentScreen {
-      span.setAttribute(key: "app.screen.name", value: .string(screen))
+    var attributes = span.getAttributes()
+    if attributes["app.screen.name"] == nil, let screen = DefaultScreenRecorder.shared.currentScreen {
+      attributes["app.screen.name"] = .string(screen)
     }
+    let intercepted = attributeInterceptor.intercept(attributes)
+    // setAttributes merges; deleting an omitted builder attribute requires an explicit nil.
+    if intercepted["app.screen.name"] == nil {
+      span.setAttribute(key: "app.screen.name", value: nil)
+    }
+    span.setAttributes(intercepted)
 
     #if os(iOS) && !targetEnvironment(macCatalyst)
     if span.isHttpSpan(), let networkStatusInjector = Self.netstatInjector {
