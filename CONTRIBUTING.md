@@ -41,7 +41,7 @@ Once your changes are ready to submit for review:
 
 2. Test your changes
 
-   Run the test suite to make sure that nothing is broken.
+   Run `make check` to lint your changed Swift files and run the iOS unit tests. It needs Docker.
 
 3. Rebase your changes
 

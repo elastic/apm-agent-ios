@@ -46,7 +46,7 @@ run_lint() {
   rm -f "$LINT_CALL"
   result=0
   : > "$LINT_TEMP_PATHS"
-  bash "$LINT_SCRIPT" > "$output" 2>&1 || result=$?
+  bash "$LINT_SCRIPT" "$@" > "$output" 2>&1 || result=$?
   local temporary_file
   while IFS= read -r temporary_file; do
     [[ ! -e "$temporary_file" ]] || fail "Lint left a temporary file: $temporary_file"
@@ -175,5 +175,47 @@ for predecessor in '' 0000000000000000000000000000000000000000; do
   assert_output 'full configured source scope'
 done
 echo 'PASS manual and initial-push full scope'
+
+# Local mode uses the working tree, including untracked files, without fetching.
+printf 'let modified = true\n' > Sources/Base.swift
+printf 'let newFile = true\n' > 'Sources/New file.swift'
+printf 'let ignored = true\n' > Sources/Ignored.swift
+printf 'Sources/Ignored.swift\n' > .gitignore
+export FAIL_GIT_COMMAND=fetch
+run_lint --local fixture-base
+assert_lint
+assert_arg './Sources/Base.swift'
+assert_arg './Sources/New file.swift'
+assert_arg './Sources/With space.swift'
+assert_arg './-Option.swift'
+if tr '\0' '\n' < "$LINT_CALL" | grep -Ex '\./Sources/(BaseOnly|Ignored)\.swift' >/dev/null; then
+  fail 'Local lint included base-only or ignored files'
+fi
+unset FAIL_GIT_COMMAND
+echo 'PASS local merge-base selection, modified and untracked Swift, and ignored files without fetch'
+
+git add Sources/Base.swift
+run_lint --local HEAD
+assert_lint
+assert_arg './Sources/Base.swift'
+echo 'PASS local staged Swift changes'
+
+git reset -q --hard HEAD
+rm 'Sources/New file.swift' Sources/Ignored.swift .gitignore
+rm 'Sources/With space.swift'
+run_lint --local HEAD
+assert_noop
+git checkout -- 'Sources/With space.swift'
+echo 'PASS local deletion-only no-op'
+
+for command in merge-base diff ls-files; do
+  export FAIL_GIT_COMMAND="$command"
+  run_lint --local HEAD
+  assert_git_failure
+done
+unset FAIL_GIT_COMMAND
+run_lint --local nonexistent-base
+assert_git_failure
+echo 'PASS local invalid base and Git failure boundaries'
 
 echo 'All SwiftLint regression checks passed.'

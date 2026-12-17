@@ -24,6 +24,8 @@ XCODEBUILD_OPTIONS_WATCHOS := \
 XCODEBUILD_RESULT_BUNDLE_IOS := \
 	$(if $(IOS_RESULT_BUNDLE_PATH),-resultBundlePath '$(IOS_RESULT_BUNDLE_PATH)')
 
+LINT_BASE ?= origin/main
+
 .PHONY: setup-brew
 setup-brew:
 	brew update && brew install xcbeautify
@@ -51,3 +53,9 @@ test-without-building-tvos:
 .PHONY: test-without-building-watchos
 test-without-building-watchos:
 	set -o pipefail && xcodebuild $(XCODEBUILD_OPTIONS_WATCHOS) test-without-building | xcbeautify
+
+.PHONY: check
+check:
+	bash .github/scripts/swift-lint.sh --local "$(LINT_BASE)"
+	$(MAKE) build-for-testing-ios
+	$(MAKE) test-without-building-ios
