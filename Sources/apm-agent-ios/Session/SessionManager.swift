@@ -90,7 +90,7 @@ public class SessionManager {
         rotated = true
       } else {
         lastUpdated = date
-        persist()
+        persistTimer()
       }
     }
     let session = current
@@ -113,7 +113,7 @@ public class SessionManager {
     let date = now()
     lock.lock()
     lastUpdated = date
-    persist()
+    persistTimer()
     lock.unlock()
   }
 
@@ -142,10 +142,16 @@ public class SessionManager {
 
   private func persist() {
     let session = current
-    let date = lastUpdated
     storageQueue.async { [defaults] in
       defaults.set(session.id, forKey: Self.sessionIdKey)
       defaults.set(session.previousId, forKey: Self.sessionPreviousIdKey)
+    }
+    persistTimer()
+  }
+
+  private func persistTimer() {
+    let date = lastUpdated
+    storageQueue.async { [defaults] in
       defaults.set(date.timeIntervalSince1970, forKey: Self.sessionTimerKey)
     }
   }

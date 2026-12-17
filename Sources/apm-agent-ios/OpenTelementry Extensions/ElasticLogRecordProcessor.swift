@@ -37,6 +37,9 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
           #endif // os(iOS) && !targetEnvironment(macCatalyst)
           return newAttributes
         }
+      .join { attributes in
+        SessionManager.instance.appendingSession(to: attributes)
+      }
 
     processor = FilteringLogRecordProcessor(
       processor: BatchLogRecordProcessor(
@@ -51,8 +54,7 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
       return
     }
     var appendedLogRecord = MutableLogRecord(from: logRecord)
-    appendedLogRecord.attributes = SessionManager.instance.appendingSession(
-      to: attributeInterceptor.intercept(appendedLogRecord.attributes))
+    appendedLogRecord.attributes = attributeInterceptor.intercept(appendedLogRecord.attributes)
 
     let finalLogRecord = appendedLogRecord.finish()
 
