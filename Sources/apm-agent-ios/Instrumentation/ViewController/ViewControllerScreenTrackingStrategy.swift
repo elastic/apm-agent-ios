@@ -22,6 +22,7 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
   private let resolver: (UIViewController) -> String?
   private var recorder: ScreenRecorder?
   private let screens = NSMapTable<UIViewController, ScreenState>.weakToStrongObjects()
+  private var currentScreen: ScreenState?
   // UIKit callbacks and all strategy state are confined to the main thread.
   private static var active: ViewControllerScreenTrackingStrategy?
   private static var pendingLoadKey: UInt8 = 0
@@ -71,6 +72,7 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
     screens.setObject(state, forKey: controller)
     guard let name = resolver(controller) else { return }
     state.name = name
+    select(state)
     let load = recorder.startScreenLoad(name)
     if state.appeared {
       load.end()
@@ -84,12 +86,34 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
     guard let state = screens.object(forKey: controller), let name = state.name else { return }
     state.appeared = true
     objc_setAssociatedObject(controller, &Self.pendingLoadKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    select(state)
     recorder?.setCurrentScreen(name)
+  }
+
+  private func select(_ state: ScreenState) {
+    guard currentScreen !== state else { return }
+    state.previousScreen = currentScreen
+    currentScreen = state
+  }
+
+  private func viewDisappeared(_ controller: UIViewController) {
+    guard let state = screens.object(forKey: controller), currentScreen === state,
+          let previous = state.previousScreen, let name = previous.name else { return }
+    var ancestor: UIViewController? = controller
+    while let candidate = ancestor {
+      if candidate.isBeingDismissed {
+        currentScreen = previous
+        recorder?.setCurrentScreen(name)
+        return
+      }
+      ancestor = candidate.parent
+    }
   }
 
   private final class ScreenState {
     var name: String?
     var appeared = false
+    weak var previousScreen: ScreenState?
   }
 
   // The controller owns this guard; cleanup touches only the thread-safe load handle.
@@ -124,6 +148,15 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
       appear.swap { previous in { controller, animated in
         previous(controller, appearSelector, animated)
         active?.viewAppeared(controller)
+      } }
+      let disappearSelector = #selector(UIViewController.viewDidDisappear(_:))
+      let disappear = try MethodSwizzler<
+        @convention(c) (UIViewController, Selector, Bool) -> Void,
+        @convention(block) (UIViewController, Bool) -> Void
+      >(selector: disappearSelector, klass: UIViewController.self)
+      disappear.swap { previous in { controller, animated in
+        previous(controller, disappearSelector, animated)
+        active?.viewDisappeared(controller)
       } }
     } catch {
       os_log("Unable to initialize screen tracking: %{public}@", type: .error, String(describing: error))

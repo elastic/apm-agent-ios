@@ -15,9 +15,9 @@ Its builders select an open load as the fallback parent before sampling,
 without replacing an explicit parent, active span, or explicit root request.
 The span and log processors own `app.screen.name` attributes.
 
-On iOS, `ViewControllerScreenTrackingStrategy` installs `viewDidLoad` and
-`viewDidAppear` hooks once. Each active strategy keeps weak view-controller
-keys and resolves each controller once at load time. A destination starts an
+On iOS, `ViewControllerScreenTrackingStrategy` installs `viewDidLoad`,
+`viewDidAppear`, and `viewDidDisappear` hooks once. Each active strategy keeps
+weak view-controller keys and resolves each controller once at load time. A destination starts an
 `elastic.app.screen.load` span; its first appearance ends its own handle.
 Every subsequent appearance makes that destination current. A new load also
 ends the preceding open load through the recorder.
