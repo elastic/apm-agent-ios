@@ -72,7 +72,7 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
     screens.setObject(state, forKey: controller)
     guard let name = resolver(controller) else { return }
     state.name = name
-    select(state)
+    currentScreen = state
     let load = recorder.startScreenLoad(name)
     if state.appeared {
       load.end()
@@ -86,22 +86,17 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
     guard let state = screens.object(forKey: controller), let name = state.name else { return }
     state.appeared = true
     objc_setAssociatedObject(controller, &Self.pendingLoadKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    select(state)
+    currentScreen = state
     recorder?.setCurrentScreen(name)
   }
 
-  private func select(_ state: ScreenState) {
-    guard currentScreen !== state else { return }
-    state.previousScreen = currentScreen
-    currentScreen = state
-  }
-
   private func viewDisappeared(_ controller: UIViewController) {
-    guard let state = screens.object(forKey: controller), currentScreen === state,
-          let previous = state.previousScreen, let name = previous.name else { return }
+    guard let state = screens.object(forKey: controller), currentScreen === state else { return }
     var ancestor: UIViewController? = controller
     while let candidate = ancestor {
       if candidate.isBeingDismissed {
+        guard let previous = visibleScreen(candidate.presentingViewController),
+              let name = previous.name else { return }
         currentScreen = previous
         recorder?.setCurrentScreen(name)
         return
@@ -110,10 +105,20 @@ public final class ViewControllerScreenTrackingStrategy: ScreenTrackingStrategy 
     }
   }
 
+  private func visibleScreen(_ controller: UIViewController?) -> ScreenState? {
+    guard let controller else { return nil }
+    if let navigation = controller as? UINavigationController {
+      return visibleScreen(navigation.topViewController)
+    }
+    if let tabs = controller as? UITabBarController {
+      return visibleScreen(tabs.selectedViewController)
+    }
+    return screens.object(forKey: controller)
+  }
+
   private final class ScreenState {
     var name: String?
     var appeared = false
-    weak var previousScreen: ScreenState?
   }
 
   // The controller owns this guard; cleanup touches only the thread-safe load handle.

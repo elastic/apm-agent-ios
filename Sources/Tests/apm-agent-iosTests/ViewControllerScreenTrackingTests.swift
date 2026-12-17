@@ -98,10 +98,16 @@ final class ViewControllerScreenTrackingTests: XCTestCase {
     defer { finish(harness) }
     start()
     let covered = CartController()
+    let navigation = UINavigationController(rootViewController: covered)
+    let tabs = UITabBarController()
+    tabs.setViewControllers([navigation], animated: false)
+    tabs.loadViewIfNeeded()
+    navigation.loadViewIfNeeded()
     covered.loadViewIfNeeded()
     appear(covered)
     let content = DetailController()
     let sheet = DismissibleNavigationController(rootViewController: content)
+    sheet.testPresenter = tabs
     sheet.modalPresentationStyle = .pageSheet
     sheet.loadViewIfNeeded()
     content.loadViewIfNeeded()
@@ -111,7 +117,7 @@ final class ViewControllerScreenTrackingTests: XCTestCase {
     XCTAssertTrue(loads.allSatisfy { $0.name == "elastic.app.screen.load" })
     try assertCurrent("DetailController", harness)
 
-    withExtendedLifetime((covered, sheet)) {
+    withExtendedLifetime((covered, tabs, sheet)) {
       sheet.dismissalInProgress = true
       content.beginAppearanceTransition(false, animated: false)
       content.endAppearanceTransition()
@@ -128,6 +134,7 @@ final class ViewControllerScreenTrackingTests: XCTestCase {
     appear(covered)
     let content = DetailController()
     let sheet = DismissibleNavigationController(rootViewController: content)
+    sheet.testPresenter = covered
     sheet.modalPresentationStyle = .pageSheet
     sheet.loadViewIfNeeded()
     content.loadViewIfNeeded()
@@ -146,6 +153,40 @@ final class ViewControllerScreenTrackingTests: XCTestCase {
       content.endAppearanceTransition()
     }
     try assertCurrent("LaterController", harness)
+  }
+
+  func testDismissingSheetAfterNavigationRestoresCoveredScreen() throws {
+    let harness = ScreenLoadTelemetryHarness()
+    defer { finish(harness) }
+    start()
+    let covered = CartController()
+    covered.loadViewIfNeeded()
+    appear(covered)
+    let content = DetailController()
+    let sheet = DismissibleNavigationController(rootViewController: content)
+    sheet.testPresenter = covered
+    sheet.modalPresentationStyle = .pageSheet
+    sheet.loadViewIfNeeded()
+    content.loadViewIfNeeded()
+    appear(content)
+    XCTAssertEqual(try harness.spans().count, 2)
+    content.beginAppearanceTransition(false, animated: false)
+    content.endAppearanceTransition()
+    let pushed = LaterController()
+    sheet.pushViewController(pushed, animated: false)
+    pushed.loadViewIfNeeded()
+    appear(pushed)
+    let loads = try harness.spans()
+    XCTAssertEqual(loads.count, 1)
+    XCTAssertEqual(loads.first?.name, "elastic.app.screen.load")
+    try assertCurrent("LaterController", harness)
+
+    withExtendedLifetime((covered, content, sheet)) {
+      sheet.dismissalInProgress = true
+      pushed.beginAppearanceTransition(false, animated: false)
+      pushed.endAppearanceTransition()
+    }
+    try assertCurrent("CartController", harness)
   }
 
   func testDeallocatingNeverShownControllerExportsItsLoadAndClearsParent() throws {
@@ -293,7 +334,9 @@ private final class LaterController: UIViewController {}
 private final class ExcludedController: UIViewController {}
 private final class DismissibleNavigationController: UINavigationController {
   var dismissalInProgress = false
+  weak var testPresenter: UIViewController?
   override var isBeingDismissed: Bool { dismissalInProgress }
+  override var presentingViewController: UIViewController? { testPresenter }
 }
 private struct ManualStrategy: ScreenTrackingStrategy {
   func start(recorder: ScreenRecorder) { recorder.setCurrentScreen("Custom") }
