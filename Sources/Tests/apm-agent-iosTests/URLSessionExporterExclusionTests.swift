@@ -39,8 +39,8 @@
       }
       let load = DefaultScreenRecorder.shared.startScreenLoad("Cart")
       let finished = expectation(description: "screen request")
-      URLSession.shared.dataTask(with: server.baseURL.appendingPathComponent("application")) {
-        _, _, error in
+      let url = server.baseURL.appendingPathComponent("application")
+      URLSession.shared.dataTask(with: url) { _, _, error in
         XCTAssertNil(error)
         finished.fulfill()
       }.resume()
