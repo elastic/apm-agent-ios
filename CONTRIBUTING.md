@@ -41,7 +41,7 @@ Once your changes are ready to submit for review:
 
 2. Test your changes
 
-   Run `make check` to lint your changed Swift files and run the iOS unit tests. It needs Docker.
+   Run `make check` to lint your changed Swift files and run the iOS unit tests. It needs Docker and `xcbeautify`, which `make setup-brew` installs.
 
 3. Rebase your changes
 
