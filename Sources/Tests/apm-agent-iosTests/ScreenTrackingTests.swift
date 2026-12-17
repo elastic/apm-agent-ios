@@ -137,7 +137,11 @@ final class ScreenTrackingTests: XCTestCase {
     XCTAssertEqual(superseded.count, 1)
     XCTAssertEqual(superseded.first?.name, "elastic.app.screen.load")
     XCTAssertEqual(superseded.first?.attributes["app.screen.name"], .string("Cart"))
-    harness.tracer.spanBuilder(spanName: "during-second").startSpan().end()
+    let child = harness.tracer.spanBuilder(spanName: "during-second").startSpan()
+    let childClock = (child as? SpanSdk)?.clock
+    let loadClock = (DefaultScreenRecorder.shared.loadSpan as? SpanSdk)?.clock
+    XCTAssertTrue(childClock != nil && childClock === loadClock)
+    child.end()
     second.end()
     second.end()
     let finished = try harness.spans()

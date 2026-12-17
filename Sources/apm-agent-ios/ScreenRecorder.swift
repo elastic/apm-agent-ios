@@ -51,8 +51,8 @@ final class DefaultScreenRecorder: ScreenRecorder {
     screen.load(ordering: .acquiring)?.value
   }
 
-  var loadContext: SpanContext? {
-    load.load(ordering: .acquiring)?.openContext
+  var loadSpan: Span? {
+    load.load(ordering: .acquiring)?.openSpan
   }
 
   @discardableResult
@@ -150,8 +150,8 @@ private final class RecordedScreenLoad: ScreenLoad, AtomicReference {
     active = ManagedAtomic(ActiveSpan(span))
   }
 
-  var openContext: SpanContext? {
-    active.load(ordering: .acquiring)?.context
+  var openSpan: Span? {
+    active.load(ordering: .acquiring)?.span
   }
 
   func end() {
@@ -163,11 +163,9 @@ private final class RecordedScreenLoad: ScreenLoad, AtomicReference {
 
   private final class ActiveSpan: AtomicReference {
     let span: Span
-    let context: SpanContext
 
     init(_ span: Span) {
       self.span = span
-      context = span.context
     }
   }
 }

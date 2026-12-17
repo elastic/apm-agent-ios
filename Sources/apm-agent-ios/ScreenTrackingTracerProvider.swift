@@ -108,7 +108,7 @@ private final class ScreenTrackingSpanBuilder: SpanBuilder {
     guard !hasExplicitParent else { return }
     if let active = OpenTelemetry.instance.contextProvider.activeSpan {
       delegate.setParent(active)
-    } else if let load = DefaultScreenRecorder.shared.loadContext {
+    } else if let load = DefaultScreenRecorder.shared.loadSpan {
       delegate.setParent(load)
     } else {
       delegate.setNoParent()
