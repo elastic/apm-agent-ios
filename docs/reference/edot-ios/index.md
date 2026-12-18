@@ -50,6 +50,8 @@ For example, you can create a log record when a user taps a button and a span wh
 
 A session is created when no previous session exists or the previous session has expired. Sessions expire after 30 minutes of inactivity.
 
+{applies_to}`edot_ios: ga 2.5.0` Each time a session starts, EDOT iOS sends a `session.start` log event with the new `session.id`, so you can count sessions in {{kib}}. When a previous session ID is available, EDOT iOS adds it as `session.previous_id` to the `session.start` event and to the spans and log records your app generates during the session. You can use this attribute to connect consecutive sessions from the same installation. If a span or log record already has a `session.id`, for example one your app sets, EDOT iOS keeps it, adds no `session.previous_id` to it, and doesn't count it as session activity.
+
 ## Alerts and dashboards [alerts-and-dashboards]
 
 EDOT iOS provides [direct access](manual-instrumentation.md) to OpenTelemetry-Swift, so you can generate telemetry that represents your app's own features and workflows. You can then use your data to:

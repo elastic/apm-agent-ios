@@ -31,18 +31,15 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
     self.attributeInterceptor = configuration.logRecordAttributeInterceptor
       .join { attributes in
           var newAttributes = attributes
-          newAttributes[SemanticConventions.Session.id.rawValue] = .string(
-            SessionManager.instance.session())
-          return newAttributes
-        }
-      .join { attributes in
-          var newAttributes = attributes
           #if os(iOS) && !targetEnvironment(macCatalyst)
         newAttributes[SemanticConventions.Network.connectionType.rawValue] = AttributeValue
             .string(NetworkStatusManager().status())
           #endif // os(iOS) && !targetEnvironment(macCatalyst)
           return newAttributes
         }
+      .join { attributes in
+        SessionManager.instance.appendingSession(to: attributes)
+      }
 
     processor = FilteringLogRecordProcessor(
       processor: BatchLogRecordProcessor(
