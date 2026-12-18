@@ -24,9 +24,11 @@ extension Notification.Name {
 public class SessionManager {
   static let sessionIdKey = "elastic.session.id"
   static let sessionTimerKey = "elastic.session.timer"
+  static let sessionStartTimeKey = "elastic.session.start_time"
   static let sessionPreviousIdKey = "elastic.session.previous_id"
   static let sessionStartEventName = "session.start"
   static let sessionTimeout: TimeInterval = 30 * 60
+  static let sessionMaximumLifetime: TimeInterval = 4 * 60 * 60
   public static var instance = SessionManager()
 
   struct Session {
@@ -49,6 +51,7 @@ public class SessionManager {
   let storageQueue = DispatchQueue(label: "co.elastic.session.storage")
   private var current: Session
   private var lastUpdated: Date
+  private var startedAt: Date
   private var pendingStarts = [Session]()
   private var eventLogger: OpenTelemetryApi.Logger?
 
@@ -66,11 +69,15 @@ public class SessionManager {
     lastUpdated = Date(timeIntervalSince1970:
       (userDefaults.object(forKey: Self.sessionTimerKey) as? TimeInterval)
         ?? Date.distantPast.timeIntervalSince1970)
+    startedAt = Date(timeIntervalSince1970:
+      (userDefaults.object(forKey: Self.sessionStartTimeKey) as? TimeInterval)
+        ?? Date.distantPast.timeIntervalSince1970)
     if id == nil || !isValid() {
       // An absent installation has no predecessor; an expired saved session does.
       let previousId = id
       current = Session(id: UUID().uuidString, previousId: previousId)
       lastUpdated = now()
+      startedAt = lastUpdated
       persist()
       notify(current, at: lastUpdated)
     }
@@ -85,7 +92,7 @@ public class SessionManager {
     lock.lock()
     var rotated = false
     if update {
-      if abs(lastUpdated.timeIntervalSince(date)) >= Self.sessionTimeout {
+      if !isValid(at: date) {
         rotate(at: date)
         rotated = true
       } else {
@@ -130,21 +137,30 @@ public class SessionManager {
     let date = now()
     lock.lock()
     defer { lock.unlock() }
-    return abs(lastUpdated.timeIntervalSince(date)) < Self.sessionTimeout
+    return isValid(at: date)
+  }
+
+  // Requires the state lock after initialization.
+  private func isValid(at date: Date) -> Bool {
+    abs(lastUpdated.timeIntervalSince(date)) < Self.sessionTimeout
+      && date.timeIntervalSince(startedAt) < Self.sessionMaximumLifetime
   }
 
   // Requires the state lock after initialization.
   private func rotate(at date: Date) {
     current = Session(id: UUID().uuidString, previousId: current.id)
     lastUpdated = date
+    startedAt = date
     persist()
   }
 
   private func persist() {
     let session = current
+    let start = startedAt
     storageQueue.async { [defaults] in
       defaults.set(session.id, forKey: Self.sessionIdKey)
       defaults.set(session.previousId, forKey: Self.sessionPreviousIdKey)
+      defaults.set(start.timeIntervalSince1970, forKey: Self.sessionStartTimeKey)
     }
     persistTimer()
   }

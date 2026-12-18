@@ -307,7 +307,7 @@ let configuration = AgentConfigBuilder()
   .build()
 ```
 
-The sampling decision is reused for the session so related spans are kept together. A session expires after 30 minutes of inactivity.
+The sampling decision is reused for the session so related spans are kept together. A session expires after 30 minutes of inactivity. {applies_to}`edot_ios: ga 2.5.0` A session also expires 4 hours after it starts, even while the app stays in use.
 
 ### Flush log records [flush-log-records]
 
