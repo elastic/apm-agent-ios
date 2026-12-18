@@ -28,7 +28,7 @@ final class SessionManagerTests: XCTestCase {
     suite = "SessionManagerTests.\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suite)!
     original = SessionManager.instance
-    date = Date()
+    date = Date(timeIntervalSince1970: 1_800_000_000)
     SessionManager.instance = SessionManager(userDefaults: defaults, now: { self.date })
   }
 
@@ -58,6 +58,73 @@ final class SessionManagerTests: XCTestCase {
     XCTAssertEqual(SessionManager.instance.session(), first)
   }
 
+  func testActiveSessionRotatesOnceAtFourHours() throws {
+    let manager = SessionManager.instance
+    let first = manager.session()
+    let logs = WaitingLogRecordExporter(numberToWaitFor: 1)
+    let processor = ElasticLogRecordProcessor(
+      logRecordExporter: logs, configuration: AgentConfiguration())
+    let provider = LoggerProviderBuilder().with(processors: [processor]).build()
+    defer { _ = processor.shutdown() }
+    manager.startEvents(logger: provider.loggerBuilder(instrumentationScopeName: "session-tests").build())
+    _ = processor.forceFlush()
+    _ = try XCTUnwrap(logs.waitForExport())
+    for _ in 0..<15 {
+      date.addTimeInterval(15 * 60)
+      XCTAssertEqual(manager.session(), first)
+    }
+    date.addTimeInterval(15 * 60 - 1)
+    XCTAssertTrue(manager.isValid())
+    XCTAssertEqual(manager.session(), first)
+    let refreshed = expectation(description: "maximum lifetime refresh notification")
+    refreshed.assertForOverFulfill = true
+    let observation = NotificationCenter.default.addObserver(
+      forName: .elasticSessionManagerDidRefreshSession, object: nil, queue: nil
+    ) { notification in
+      guard notification.object as? SessionManager === manager else { return }
+      XCTAssertTrue(manager.isValid())
+      refreshed.fulfill()
+    }
+    defer { NotificationCenter.default.removeObserver(observation) }
+    date.addTimeInterval(1)
+    XCTAssertFalse(manager.isValid())
+    XCTAssertEqual(manager.session(false), first)
+    DispatchQueue.concurrentPerform(iterations: 100) { _ in
+      let next = manager.snapshot()
+      XCTAssertNotEqual(next.id, first)
+      XCTAssertEqual(next.previousId, first)
+    }
+    wait(for: [refreshed], timeout: 2)
+    _ = processor.forceFlush()
+    let events = try XCTUnwrap(logs.waitForExport())
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(events[0].eventName, "session.start")
+    XCTAssertEqual(events[0].attributes["session.id"], .string(manager.session(false)))
+    XCTAssertEqual(events[0].attributes["session.previous_id"], .string(first))
+  }
+
+  func testRelaunchPreservesStartTimeAndRotatesAtFourHours() {
+    let manager = SessionManager.instance
+    let first = manager.session()
+    for _ in 0..<15 {
+      date.addTimeInterval(15 * 60)
+      XCTAssertEqual(manager.session(), first)
+    }
+    manager.storageQueue.sync {}
+    date.addTimeInterval(15 * 60 - 1)
+    let active = SessionManager(userDefaults: defaults, now: { self.date })
+    SessionManager.instance = active
+    XCTAssertEqual(active.session(), first)
+    active.storageQueue.sync {}
+    date.addTimeInterval(1)
+    let expired = SessionManager(userDefaults: defaults, now: { self.date })
+    SessionManager.instance = expired
+    let next = expired.snapshot(false)
+    XCTAssertNotEqual(next.id, first)
+    XCTAssertEqual(next.previousId, first)
+    XCTAssertTrue(expired.isValid())
+  }
+
   func testPairSurvivesRelaunchAndHasNoPreviousAgeCutoff() {
     let first = SessionManager.instance.session()
     date.addTimeInterval(48 * 60 * 60)
@@ -79,10 +146,16 @@ final class SessionManagerTests: XCTestCase {
     legacyDefaults.set(id, forKey: SessionManager.sessionIdKey)
     legacyDefaults.set(date.timeIntervalSince1970, forKey: SessionManager.sessionTimerKey)
     let restored = SessionManager(userDefaults: legacyDefaults, now: { self.date })
-    XCTAssertEqual(restored.session(false), id)
-    date.addTimeInterval(SessionManager.sessionTimeout + 1)
-    XCTAssertEqual(restored.snapshot().previousId, id)
+    let next = restored.snapshot(false)
+    XCTAssertNotEqual(next.id, id)
+    XCTAssertEqual(next.previousId, id)
+    XCTAssertEqual(restored.session(), next.id)
     restored.storageQueue.sync {}
+    XCTAssertEqual(legacyDefaults.double(forKey: SessionManager.sessionStartTimeKey), date.timeIntervalSince1970)
+    let relaunched = SessionManager(userDefaults: legacyDefaults, now: { self.date })
+    XCTAssertEqual(relaunched.session(), next.id)
+    XCTAssertEqual(relaunched.snapshot(false).previousId, id)
+    relaunched.storageQueue.sync {}
   }
 
   func testExportedSpansAndLogsCarryTheSameSessionPair() throws {
