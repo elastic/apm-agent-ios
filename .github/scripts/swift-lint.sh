@@ -18,7 +18,12 @@ validate_commit() {
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 full_scope=false
-case "${GITHUB_EVENT_NAME:-}" in
+lint_event=${GITHUB_EVENT_NAME:-}
+if [[ "${1:-}" == --local ]]; then lint_event=local; fi
+case "$lint_event" in
+  local)
+    base=$(git merge-base "${2:-origin/main}" HEAD)
+    ;;
   pull_request)
     base=${PR_BASE_SHA:-}
     head=${PR_HEAD_SHA:-}
@@ -44,7 +49,12 @@ case "${GITHUB_EVENT_NAME:-}" in
 esac
 
 files=()
-if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+if [[ "$lint_event" == local ]]; then
+  diff_file=$(mktemp)
+  trap 'rm -f "$diff_file"' EXIT
+  git diff --name-only -z --diff-filter=ACMRT "$base" -- > "$diff_file"
+  git ls-files --others --exclude-standard -z -- >> "$diff_file"
+elif [[ "$lint_event" != workflow_dispatch ]]; then
   refs=("$head")
   if [[ "$full_scope" == false ]]; then refs+=("$base"); fi
   # A shallow checkout may not contain the PR merge base. Fetch full ancestry explicitly.
@@ -56,20 +66,23 @@ if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
   git cat-file -e "${head}^{commit}"
   if [[ "$full_scope" == false ]]; then
     git cat-file -e "${base}^{commit}"
-    if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+    if [[ "$lint_event" == pull_request ]]; then
       base=$(git merge-base "$base" "$head")
     fi
     diff_file=$(mktemp)
     trap 'rm -f "$diff_file"' EXIT
     # Capture first: a process-substitution loop would hide a failed git diff.
     git diff --name-only -z --diff-filter=ACMRT "$base" "$head" -- > "$diff_file"
-    while IFS= read -r -d '' path; do
-      if [[ "$path" == *.swift && -f "$path" ]]; then files+=("./$path"); fi
-    done < "$diff_file"
-    if [[ ${#files[@]} -eq 0 ]]; then
-      echo 'No existing Swift files changed; SwiftLint has nothing to lint.'
-      exit 0
-    fi
+  fi
+fi
+
+if [[ -n "${diff_file:-}" ]]; then
+  while IFS= read -r -d '' path; do
+    if [[ "$path" == *.swift && -f "$path" ]]; then files+=("./$path"); fi
+  done < "$diff_file"
+  if [[ ${#files[@]} -eq 0 ]]; then
+    echo 'No existing Swift files changed; SwiftLint has nothing to lint.'
+    exit 0
   fi
 fi
 

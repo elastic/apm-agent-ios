@@ -65,10 +65,7 @@ public struct ElasticSpanProcessor: SpanProcessor {
         return newAttributes
       }
       .join { attributes in
-        var newAttributes = attributes
-        newAttributes[SemanticConventions.Session.id.rawValue] = .string(
-          SessionManager.instance.session())
-        return newAttributes
+        SessionManager.instance.appendingSession(to: attributes)
       }
   }
 
