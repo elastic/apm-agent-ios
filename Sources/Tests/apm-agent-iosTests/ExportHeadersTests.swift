@@ -245,7 +245,7 @@ private final class HeaderWirePipeline {
     switch signal {
     case "traces":
       createSpan()
-      (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.forceFlush()
+      (testTracerProvider)?.forceFlush()
     case "logs":
       let log = ReadableLogRecord(
         resource: Resource(), instrumentationScopeInfo: InstrumentationScopeInfo(name: "ExportHeadersTests"),
@@ -272,7 +272,7 @@ private final class HeaderWirePipeline {
   func stop() {
     guard !stopped else { return }
     stopped = true
-    (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.shutdown()
+    (testTracerProvider)?.shutdown()
     logExporter.shutdown()
     _ = (OpenTelemetry.instance.meterProvider as? MeterProviderSdk)?.shutdown()
     http.stop()

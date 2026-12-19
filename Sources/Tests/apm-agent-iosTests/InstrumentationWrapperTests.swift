@@ -262,7 +262,7 @@ final class InstrumentationWrapperTests: XCTestCase {
     }
     let instrumentationConfiguration = InstrumentationConfigBuilder()
       .withLifecycleEvents(false)
-      .withViewControllerInstrumentation(false)
+      .withScreenTrackingStrategy(nil)
       .withSystemMetrics(false)
       .build()
     let manager = AgentConfigManager(
@@ -293,7 +293,7 @@ final class InstrumentationWrapperTests: XCTestCase {
       _ = initializer.initializeWithHttp(manager)
     }
 
-    if let tracerProvider = OpenTelemetry.instance.tracerProvider as? TracerProviderSdk {
+    if let tracerProvider = testTracerProvider {
       tracerProvider.shutdown()
     }
     if let meterProvider = OpenTelemetry.instance.meterProvider as? MeterProviderSdk {

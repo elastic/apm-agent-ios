@@ -54,8 +54,11 @@ public struct ElasticLogRecordProcessor: LogRecordProcessor {
       return
     }
     var appendedLogRecord = MutableLogRecord(from: logRecord)
+    if appendedLogRecord.attributes["app.screen.name"] == nil,
+       let screen = DefaultScreenRecorder.shared.currentScreen {
+      appendedLogRecord.attributes["app.screen.name"] = .string(screen)
+    }
     appendedLogRecord.attributes = attributeInterceptor.intercept(appendedLogRecord.attributes)
-
     let finalLogRecord = appendedLogRecord.finish()
 
     processor.onEmit(logRecord: finalLogRecord)

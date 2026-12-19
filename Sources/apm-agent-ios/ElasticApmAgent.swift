@@ -9,6 +9,8 @@ import os.log
 import Logging
 
 public class ElasticApmAgent {
+  public let screenRecorder: ScreenRecorder = DefaultScreenRecorder.shared
+
  public static let name = "apm-agent-ios"
 
   public static func start(
@@ -105,6 +107,7 @@ public class ElasticApmAgent {
   private init(
     configuration: AgentConfiguration, instrumentationConfiguration: InstrumentationConfiguration
   ) {
+    crashConfig.screenName = DefaultScreenRecorder.shared.beginRun()
     let resource = AgentResource.get(configuration: configuration)
 
     crashConfig.sessionId = SessionManager.instance.session(false)
@@ -147,6 +150,7 @@ public class ElasticApmAgent {
         resource: resource,
         logExporter: crashLogExporter,
         useLegacyAttributeNames: configuration.useLegacyAttributeNames,
+        attributeInterceptor: configuration.logRecordAttributeInterceptor,
         logFilters: configuration.logFilters)
     } else {
       crashManager = nil

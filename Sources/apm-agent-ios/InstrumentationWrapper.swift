@@ -21,7 +21,6 @@ import URLSessionInstrumentation
 
 class InstrumentationWrapper {
   #if os(iOS)
-    var vcInstrumentation: ViewControllerInstrumentation?
     var applicationLifecycleInstrumentation: ApplicationLifecycleInstrumentation?
   #endif
   #if os(iOS) && !targetEnvironment(macCatalyst)
@@ -41,13 +40,6 @@ class InstrumentationWrapper {
         applicationLifecycleInstrumentation = ApplicationLifecycleInstrumentation(
           useLegacyAttributeNames: config.agent.useLegacyAttributeNames)
       }
-      do {
-        if self.config.instrumentation.enableViewControllerInstrumentation {
-          vcInstrumentation = try ViewControllerInstrumentation()
-        }
-      } catch {
-        print("failed to initalize view controller instrumentation: \(error)")
-      }
     #endif // os(iOS)
   }
 
@@ -66,8 +58,9 @@ class InstrumentationWrapper {
       initializeNetworkInstrumentation()
     }
     #if os(iOS)
-      vcInstrumentation?.swizzle()
+      ViewControllerScreenTrackingStrategy.disable()
     #endif // os(iOS)
+    config.instrumentation.screenTrackingStrategy?.start(recorder: DefaultScreenRecorder.shared)
   }
 
   private func initializeNetworkInstrumentation() {

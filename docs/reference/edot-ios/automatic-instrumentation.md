@@ -41,7 +41,6 @@ let agentConfiguration = AgentConfigBuilder()
 let instrumentationConfiguration = InstrumentationConfigBuilder()
   .withCrashReporting(true)
   .withURLSessionInstrumentation(true)
-  .withViewControllerInstrumentation(true)
   .withSystemMetrics(true)
   .withLifecycleEvents(true)
   .build()
@@ -70,56 +69,14 @@ URLSession spans include the current network connection type when it is availabl
 
 URLSession instrumentation is provided by OpenTelemetry-Swift. Refer to the [URLSession instrumentation source](https://github.com/open-telemetry/opentelemetry-swift/tree/main/Sources/Instrumentation/URLSession) for upstream implementation details.
 
-### View instrumentation [view-instrumentation]
+### Screen tracking [screen-tracking]
 
-EDOT iOS creates spans that measure how long UIKit and SwiftUI-backed views take to appear.
-
-The SDK chooses span names in the following order, from lowest to highest precedence:
-
-1. The view controller class name followed by ` - view appearing`.
-2. The navigation title or accessibility label followed by ` - view appearing`.
-3. A custom name provided with `reportName(_:)`.
-
-Class names can be Swift-mangled and are usually less useful than a navigation title or custom name.
-
-For a SwiftUI view, set a navigation title when possible:
-
-```swift
-import SwiftUI
-
-struct ProductsView: View {
-  var body: some View {
-    List {
-      Text("Elastic mug")
-      Text("Elastic shirt")
-    }
-    .navigationTitle("Products")
-  }
-}
+```{applies_to}
+product:
+  edot_ios: ga 2.4.0
 ```
 
-The span appears as `Products - view appearing`.
-
-If you cannot set a navigation title, use `reportName(_:)`:
-
-```swift
-import ElasticApm
-import SwiftUI
-
-struct ProductsView: View {
-  var body: some View {
-    List {
-      Text("Elastic mug")
-      Text("Elastic shirt")
-    }
-    .reportName("Products - view appearing")
-  }
-}
-```
-
-:::{note}
-`reportName(_:)` uses the complete string you provide. Include ` - view appearing` if you want custom names to follow the SDK's default naming format.
-:::
+EDOT iOS adds the current screen name as the `app.screen.name` attribute to spans and log records and creates an `elastic.app.screen.load` span when a screen loads, tracking view controllers by default on iOS. Refer to [Screen tracking](configuration.md#screen-tracking) to customize detection or report screens yourself.
 
 ### Crash reporting [crash-reporting]
 
@@ -133,6 +90,7 @@ A crash is stored on the device when it occurs. The SDK loads and exports the re
 - {applies_to}`edot_ios: ga 2.2.0` Stack trace containing an excerpt of the PLCrashReporter iOS text report.
 - The session ID from the crashed app session.
 - The last known network connection type on supported iOS devices.
+- {applies_to}`edot_ios: ga 2.4.0` The [screen](configuration.md#screen-tracking) that was current when the app crashed.
 
 Crash reporting is enabled by default.
 

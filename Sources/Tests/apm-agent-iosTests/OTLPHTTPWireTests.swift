@@ -368,7 +368,7 @@
     }
 
     func shutDown() {
-      if let tracerProvider = OpenTelemetry.instance.tracerProvider as? TracerProviderSdk {
+      if let tracerProvider = testTracerProvider {
         tracerProvider.shutdown()
       }
       logExporter.shutdown()

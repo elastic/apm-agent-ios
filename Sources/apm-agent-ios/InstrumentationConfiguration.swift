@@ -18,7 +18,11 @@ import PersistenceExporter
 public struct InstrumentationConfiguration {
   public var enableCrashReporting = true
   public var enableURLSessionInstrumentation = true
-  public var enableViewControllerInstrumentation = true
+  #if os(iOS)
+  public var screenTrackingStrategy: ScreenTrackingStrategy? = ViewControllerScreenTrackingStrategy()
+  #else
+  public var screenTrackingStrategy: ScreenTrackingStrategy?
+  #endif
   public var enableAppMetricInstrumentation = false
   public var enableSystemMetrics = true
   public var enableLifecycleEvents = true
