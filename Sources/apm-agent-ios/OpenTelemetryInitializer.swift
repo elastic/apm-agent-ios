@@ -389,7 +389,7 @@ class OpenTelemetryInitializer {
 
     let clock = NTPClock(synchronizer: clockSynchronizer)
     OpenTelemetry.registerTracerProvider(
-      tracerProvider: TracerProviderBuilder()
+      tracerProvider: ScreenTrackingTracerProvider(TracerProviderBuilder()
         .add(
           spanProcessor: ElasticSpanProcessor(
             spanExporter: exporters.trace, agentConfiguration: configuration.agent)
@@ -397,7 +397,7 @@ class OpenTelemetryInitializer {
         .with(sampler: sessionSampler as Sampler)
         .with(resource: resources)
         .with(clock: clock)
-        .build())
+        .build()))
 
     let logRecordProcessor = ElasticLogRecordProcessor(
       logRecordExporter: exporters.log,

@@ -253,7 +253,7 @@ private final class SmokeTelemetryHarness {
   }
 
   func shutDown() {
-    if let tracerProvider = OpenTelemetry.instance.tracerProvider as? TracerProviderSdk {
+    if let tracerProvider = testTracerProvider {
       tracerProvider.shutdown()
     }
     if let meterProvider = OpenTelemetry.instance.meterProvider as? MeterProviderSdk {

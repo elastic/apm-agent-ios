@@ -15,6 +15,7 @@
 import Foundation
 
 class CrashManagerConfiguration {
+  var screenName: String?
   var sessionId: String?
   var networkStatus: String?
   init() {}

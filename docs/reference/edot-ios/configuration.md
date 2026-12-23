@@ -498,13 +498,18 @@ Turns [crash reporting](automatic-instrumentation.md#crash-reporting) on or off.
 
 Turns [URLSession instrumentation](automatic-instrumentation.md#urlsession-instrumentation) on or off.
 
-#### `withViewControllerInstrumentation(_:)` [withViewControllerInstrumentation]
+#### `withScreenTrackingStrategy(_:)` [withScreenTrackingStrategy]
+
+```{applies_to}
+product:
+  edot_ios: ga 2.4.0
+```
 
 | Type | Default |
 | --- | --- |
-| `Bool` | `true` |
+| `ScreenTrackingStrategy?` | `ViewControllerScreenTrackingStrategy()` on iOS, `nil` on other platforms |
 
-Turns [SwiftUI and UIViewController instrumentation](automatic-instrumentation.md#view-instrumentation) on or off.
+Sets how EDOT iOS detects [screens](#screen-tracking). Pass `nil` to turn off automatic detection. The [screen recorder](#report-screens-from-your-application) keeps working.
 
 #### `withAppMetricInstrumentation(_:)` [withAppMetricInstrumentation]
 
@@ -553,6 +558,106 @@ The available upstream presets are:
 
 - `.lowRuntimeImpact`, the default, which favors lower runtime overhead.
 - `.instantDataDelivery`, which checks for exportable data more often.
+
+### Screen tracking [screen-tracking]
+
+```{applies_to}
+product:
+  edot_ios: ga 2.4.0
+```
+
+EDOT iOS adds the current screen name as the `app.screen.name` attribute to spans and log records. A span keeps the screen name from when it started. A log record uses the name that is current when it's emitted. For example, work queued on one screen can start on another and carry the second screen's name. Background work can carry the last screen name. A [crash record](automatic-instrumentation.md#crash-reporting) carries the screen that was current when the app crashed.
+
+On iOS, EDOT iOS tracks view controllers whose views load after the agent starts. Each tracked view controller is a screen named after its class, for example `CartViewController`. EDOT iOS treats these view controllers as parts of other screens rather than as screens:
+
+- Navigation, tab bar, split view, and page view controllers.
+- View controllers embedded as children of another view controller that is none of those containers.
+- View controllers that Apple frameworks provide, such as alerts and SwiftUI hosting controllers.
+
+When a tracked view controller's view loads, EDOT iOS starts an `elastic.app.screen.load` span that ends when the view controller first appears, so the load includes the transition animation. The duration measures load time, not time spent on the screen. An open load also ends when another load starts or when its view controller is deallocated before appearing. Each time a screen appears, its name becomes current again without a new load. When a presented view controller such as a sheet is dismissed, the screen it covered becomes current again.
+
+While a load is open, spans started without an explicit parent or an active span become children of the load, such as the URLSession requests that fetch the screen's data. To start a new trace during a load, call `setNoParent()` on the span builder.
+
+EDOT iOS decides whether a view controller is a screen when its view loads. Add a child view controller to its parent with `addChild(_:)` before you access the child's view, so EDOT iOS treats it as part of the parent's screen.
+
+On tvOS, macOS, and watchOS, or for screens shown before the agent starts, report screens with the [screen recorder](#report-screens-from-your-application).
+
+#### Rename or exclude view controllers [rename-or-exclude-view-controllers]
+
+Pass a resolver to `ViewControllerScreenTrackingStrategy`. EDOT iOS calls it on the main thread once for each view controller whose view loads. Return a name to track the view controller as a screen, or `nil` to exclude it. Call `defaultResolver(_:)` to keep the default rules for the other view controllers:
+
+```swift
+import ElasticApm
+import UIKit
+
+let instrumentationConfiguration = InstrumentationConfigBuilder()
+  .withScreenTrackingStrategy(
+    ViewControllerScreenTrackingStrategy { viewController in
+      switch viewController {
+      case is HomeViewController:
+        return "Home"
+      case is SideMenuViewController:
+        return nil
+      default:
+        return ViewControllerScreenTrackingStrategy.defaultResolver(viewController)
+      }
+    }
+  )
+  .build()
+```
+
+Use names that stay the same across languages and content, such as `OrderDetail` instead of a translated title or `Order #1234`, so each screen appears under one name.
+
+#### Report screens from your application [report-screens-from-your-application]
+
+You can call the running agent's `screenRecorder` from any thread. In SwiftUI, use `.onAppear` to set the current screen when a view appears:
+
+```swift
+.onAppear {
+  ElasticApmAgent.shared()?.screenRecorder.setCurrentScreen("Cart")
+}
+```
+
+To measure load time, call `startScreenLoad(_:)` when loading begins. This also sets the current screen. Call `end()` when the screen appears so unrelated spans don't become children of the load. Later `end()` calls have no effect.
+
+```swift
+let load = ElasticApmAgent.shared()?.screenRecorder.startScreenLoad("Checkout")
+
+// When the Checkout screen has appeared:
+load?.end()
+```
+
+The current screen is a single process-wide name, and the most recent call from EDOT iOS or your application sets it. When a tracked view controller appears, its name replaces a name you set. If your own view controllers host SwiftUI screens, exclude them with the [resolver](#rename-or-exclude-view-controllers). To report every screen yourself, turn off view controller detection:
+
+```swift
+import ElasticApm
+
+let instrumentationConfiguration = InstrumentationConfigBuilder()
+  .withScreenTrackingStrategy(nil)
+  .build()
+```
+
+#### Replace view controller detection [replace-view-controller-detection]
+
+To replace view controller detection with your own, implement `ScreenTrackingStrategy` and pass it to `withScreenTrackingStrategy(_:)`. EDOT iOS calls `start(recorder:)` once, on the thread that starts the agent. Keep the recorder to report screens for the rest of the app's lifetime. The following strategy reports the screens of an application-defined `AppRouter`:
+
+```swift
+import ElasticApm
+
+final class RouterScreenTracking: ScreenTrackingStrategy {
+  private let router: AppRouter
+
+  init(router: AppRouter) {
+    self.router = router
+  }
+
+  func start(recorder: ScreenRecorder) {
+    router.onRouteChange { route in
+      recorder.setCurrentScreen(route.name)
+    }
+  }
+}
+```
 
 ## Resource attributes [resourceAttributeInjection]
 
